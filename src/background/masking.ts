@@ -229,15 +229,22 @@ export function decideMasking(
   session: SessionState,
   trackers: TrackerState[],
   enabled: boolean,
+  browserFrontmost = true,
 ): MaskingDecision & { debug: DecisionDebug } {
   if (!enabled) return finish(session, enabled, { maskRects: [], blurTabIds: [] }, []);
 
   // During window/monitor shares, mask rects are painted at screen coordinates.
-  // If no browser tab has focus (user switched to another app), those rects
-  // would float over that other app as visible gray boxes. Drop them — local
-  // blur (which protects the page's own pixels) is unaffected. Tab capture
-  // ('browser' surface) never shows other apps, so it ignores focus entirely.
-  const browserFocused = trackers.some((t) => t.focused);
+  // If the browser isn't the frontmost app (user switched to another app),
+  // those rects would float over that other app as visible gray boxes. Drop
+  // them — local blur (which protects the page's own pixels) is unaffected.
+  // Tab capture ('browser' surface) never shows other apps, so it ignores this.
+  //
+  // `browserFrontmost` comes from the background's chrome.windows focus state,
+  // NOT from any tab's document.hasFocus(). document.hasFocus() also goes false
+  // when focus merely moves into browser chrome (the omnibox, or clicking the
+  // extension's own toolbar icon to open the panel) while the browser is still
+  // frontmost and its pixels are still on the shared screen — using it here
+  // dropped masks in those cases and briefly exposed the fields.
 
   // The focused tracker's window is guaranteed frontmost. Fields on a
   // non-focused tracker whose absolute screen rect falls fully inside it
@@ -347,9 +354,9 @@ export function decideMasking(
       decision = { maskRects, blurTabIds };
     }
 
-    // Stream masks are unsafe to paint when the browser has no focus (see
+    // Stream masks are unsafe to paint when the browser isn't frontmost (see
     // comment above) — drop them without touching the blur decisions.
-    if (!browserFocused && decision.maskRects.length > 0) {
+    if (!browserFrontmost && decision.maskRects.length > 0) {
       decision = { maskRects: [], blurTabIds: decision.blurTabIds };
       for (const [tabId, outcome] of outcomeByTabId) {
         if (outcome.startsWith('masked:')) outcomeByTabId.set(tabId, 'skipped:browser-unfocused');
@@ -390,7 +397,7 @@ export function decideMasking(
       debugTrackers.push(
         trackerDebug(t, result.reason === 'aspect-mismatch' ? 'blur:aspect-mismatch' : 'blur:rects-out-of-frame'),
       );
-    } else if (!browserFocused) {
+    } else if (!browserFrontmost) {
       debugTrackers.push(trackerDebug(t, 'skipped:browser-unfocused'));
     } else {
       maskRects.push(...result.rects);
