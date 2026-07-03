@@ -1,0 +1,154 @@
+import { describe, it, expect } from 'vitest';
+import type { Rect, WindowGeometry } from '../../src/shared/messages';
+import {
+  decideMasking,
+  type SessionState,
+  type TrackerState,
+} from '../../src/background/masking';
+
+const geometry: WindowGeometry = {
+  screenX: 0,
+  screenY: 0,
+  outerWidth: 1000,
+  outerHeight: 600,
+  innerWidth: 1000,
+  innerHeight: 500,
+  screenWidth: 2000,
+  screenHeight: 1000,
+};
+
+const fieldRect: Rect = { x: 100, y: 100, width: 200, height: 40 };
+
+function tracker(partial: Partial<TrackerState>): TrackerState {
+  return {
+    tabId: 1,
+    captureHandle: 'handle-1',
+    visible: true,
+    rects: [fieldRect],
+    geometry,
+    ...partial,
+  };
+}
+
+function session(partial: Partial<SessionState>): SessionState {
+  return {
+    sessionId: 's1',
+    tabId: 99,
+    surface: 'browser',
+    frameWidth: 1000,
+    frameHeight: 500,
+    captureHandle: 'handle-1',
+    ...partial,
+  };
+}
+
+describe('decideMasking', () => {
+  it('returns nothing when disabled', () => {
+    expect(decideMasking(session({}), [tracker({})], false)).toEqual({
+      maskRects: [],
+      blurTabIds: [],
+    });
+  });
+
+  describe('browser surface', () => {
+    it('masks the captured tab rects even when the tab is hidden', () => {
+      const d = decideMasking(session({}), [tracker({ visible: false })], true);
+      expect(d.blurTabIds).toEqual([]);
+      expect(d.maskRects).toHaveLength(1);
+      // padded by 4: (100-4)/1000 = 0.096
+      expect(d.maskRects[0]!.x).toBeCloseTo(0.096, 5);
+      expect(d.maskRects[0]!.y).toBeCloseTo((100 - 4) / 500, 5);
+    });
+
+    it('blurs all visible trackers with fields when the handle is unmatched', () => {
+      const d = decideMasking(session({ captureHandle: null }), [
+        tracker({ tabId: 1 }),
+        tracker({ tabId: 2, captureHandle: 'other', visible: false }),
+        tracker({ tabId: 3, captureHandle: 'other2', rects: [] }),
+      ], true);
+      expect(d.maskRects).toEqual([]);
+      expect(d.blurTabIds).toEqual([1]); // tab 2 hidden, tab 3 has no fields
+    });
+
+    it('masks nothing when the captured tab has no fields', () => {
+      const d = decideMasking(session({}), [tracker({ rects: [] })], true);
+      expect(d).toEqual({ maskRects: [], blurTabIds: [] });
+    });
+  });
+
+  describe('window surface', () => {
+    it('masks via stream with exactly one aspect-matching candidate', () => {
+      // frame 1500x900 matches outer 1000x600 aspect
+      const d = decideMasking(
+        session({ surface: 'window', frameWidth: 1500, frameHeight: 900 }),
+        [tracker({})],
+        true,
+      );
+      expect(d.blurTabIds).toEqual([]);
+      expect(d.maskRects).toHaveLength(1);
+      // window mapping: side 0, top 100 → y = (100-4+100)/600
+      expect(d.maskRects[0]!.y).toBeCloseTo((100 - 4 + 100) / 600, 5);
+    });
+
+    it('falls back to local blur when ambiguous', () => {
+      const d = decideMasking(
+        session({ surface: 'window', frameWidth: 1500, frameHeight: 900 }),
+        [tracker({ tabId: 1 }), tracker({ tabId: 2 })],
+        true,
+      );
+      expect(d.maskRects).toEqual([]);
+      expect(d.blurTabIds).toEqual([1, 2]);
+    });
+
+    it('falls back to local blur when no candidate matches', () => {
+      const d = decideMasking(
+        session({ surface: 'window', frameWidth: 1280, frameHeight: 1024 }),
+        [tracker({ tabId: 1 })],
+        true,
+      );
+      expect(d.blurTabIds).toEqual([1]);
+    });
+  });
+
+  describe('monitor surface', () => {
+    it('masks rects that land in the frame', () => {
+      // screen 2000x1000 aspect 2:1, frame 2000x1000
+      const d = decideMasking(
+        session({ surface: 'monitor', frameWidth: 2000, frameHeight: 1000 }),
+        [tracker({})],
+        true,
+      );
+      expect(d.blurTabIds).toEqual([]);
+      expect(d.maskRects).toHaveLength(1);
+    });
+
+    it('local-blurs tabs whose rects all fall outside the frame', () => {
+      const offscreen = tracker({ geometry: { ...geometry, screenX: 5000 } });
+      const d = decideMasking(
+        session({ surface: 'monitor', frameWidth: 2000, frameHeight: 1000 }),
+        [offscreen],
+        true,
+      );
+      expect(d.maskRects).toEqual([]);
+      expect(d.blurTabIds).toEqual([1]);
+    });
+
+    it('local-blurs everything visible when the screen aspect mismatches', () => {
+      const d = decideMasking(
+        session({ surface: 'monitor', frameWidth: 1000, frameHeight: 1000 }),
+        [tracker({})],
+        true,
+      );
+      expect(d.blurTabIds).toEqual([1]);
+    });
+
+    it('ignores hidden tabs for monitor capture', () => {
+      const d = decideMasking(
+        session({ surface: 'monitor', frameWidth: 2000, frameHeight: 1000 }),
+        [tracker({ visible: false })],
+        true,
+      );
+      expect(d).toEqual({ maskRects: [], blurTabIds: [] });
+    });
+  });
+});
