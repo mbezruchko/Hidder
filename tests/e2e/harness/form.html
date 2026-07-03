@@ -2,12 +2,77 @@
 <html>
   <head><meta charset="utf-8" /><title>HidderForm</title></head>
   <body style="margin:0;background:#ffffff">
+    <!--
+      High-contrast background on every input (masked and unmasked alike) so
+      masking can be verified by local pixel variance instead of exact color
+      equality — a frosted (pixelated) mask averages this pattern down to a
+      near-uniform gray over a small neighborhood, while an unmasked field
+      keeps sharp edges (high local variance). See the noise-generating
+      script below for why this is per-pixel random noise rather than a CSS
+      checkerboard (repeating-conic-gradient) — the originally-tried
+      approach, empirically found to be unusable here.
+    -->
     <input id="email" type="email"
-      style="position:fixed;left:100px;top:100px;width:300px;height:40px;border:none;background:#ffffff" />
+      style="-webkit-appearance:none;appearance:none;position:fixed;left:100px;top:100px;width:300px;height:80px;border:none" />
     <input id="password" type="password"
-      style="position:fixed;left:100px;top:200px;width:300px;height:40px;border:none;background:#ffffff" />
+      style="-webkit-appearance:none;appearance:none;position:fixed;left:100px;top:220px;width:300px;height:80px;border:none" />
     <input id="plain" type="text" name="comment"
-      style="position:fixed;left:100px;top:300px;width:300px;height:40px;border:none;background:#ffffff" />
+      style="-webkit-appearance:none;appearance:none;position:fixed;left:100px;top:340px;width:300px;height:80px;border:none" />
+    <script>
+      // Per-pixel black/white noise, baked into a data-URL image sized to
+      // OVERSAMPLE times each field's CSS pixel dimensions (so it paints at
+      // sub-CSS-pixel granularity, no CSS-level tiling). A checkerboard
+      // (repeating-conic-gradient) was tried first, per-tile-size, and
+      // rejected: the frost transform's downscale block width (~16 captured
+      // -frame px, see FROST_DOWNSCALE in src/interceptor/processor.ts) is
+      // proportional to the video capture's frame-px-per-CSS-px ratio, which
+      // changes with page zoom and pinch zoom — so a fixed CSS tile size
+      // resonates with the block width at some zoom levels and not others
+      // (measured on this machine: a 4px tile worked at zoom 1 but produced
+      // a uniformly near-white "masked" reading at zoom 1.5, because the
+      // tile period landed almost exactly on one block width — not a local
+      // moiré fringe but a global bias across the whole masked region,
+      // immune to sample-window tuning). Independent per-pixel noise has no
+      // single spatial frequency to resonate with a block of any size.
+      //
+      // OVERSAMPLE=2.5 was picked empirically to match this machine's
+      // observed capture resolution (~2.5 captured-frame px per CSS px at
+      // zoom 1): finer noise (e.g. 6-8x) gets pre-blurred by the browser's
+      // own image scaling when painting the background at native
+      // resolution, which crushes contrast for the *unmasked* reading too
+      // (measured: unmasked variance dropped from ~95 at 2.5x to ~30 at 6x);
+      // coarser noise (1x, one random value per CSS px) leaves a frost block
+      // with too few independent samples (~40, since a block is ~16
+      // captured-frame px wide) for its average to reliably land near
+      // mid-gray — the masked reading's mean swings widely from draw to
+      // draw purely from sampling luck. See variance()/isFrosted() in
+      // tests/e2e/extension.spec.ts for the thresholds this produced in
+      // practice, including how wide the masked-mean acceptance band ended
+      // up needing to be.
+      const OVERSAMPLE = 2.5;
+      function noiseDataUrl(w, h) {
+        const c = document.createElement('canvas');
+        c.width = Math.round(w * OVERSAMPLE);
+        c.height = Math.round(h * OVERSAMPLE);
+        const cx = c.getContext('2d');
+        const img = cx.createImageData(c.width, c.height);
+        for (let i = 0; i < img.data.length; i += 4) {
+          const v = Math.random() < 0.5 ? 0 : 255;
+          img.data[i] = v;
+          img.data[i + 1] = v;
+          img.data[i + 2] = v;
+          img.data[i + 3] = 255;
+        }
+        cx.putImageData(img, 0, 0);
+        return c.toDataURL();
+      }
+      for (const id of ['email', 'password', 'plain']) {
+        const el = document.getElementById(id);
+        const url = noiseDataUrl(el.offsetWidth, el.offsetHeight);
+        el.style.backgroundImage = `url(${url})`;
+        el.style.backgroundSize = '100% 100%';
+      }
+    </script>
     <!--
       Tab capture only emits a new video frame when the page repaints; a fully
       static page can freeze the captured stream on a stale frame (masked or

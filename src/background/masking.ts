@@ -64,7 +64,7 @@ function mapRects(t: TrackerState, normalize: Normalizer): Rect[] {
  * symmetrically, extend asymmetrically: generously in the direction of
  * motion (the "leading" edge, where the mask needs to already cover content
  * that hasn't been reported yet) and modestly opposite it (the "trailing"
- * edge, which only needs to cover overshoot/oscillation).
+ * edge, capped at 32px, which only needs to cover overshoot/oscillation).
  *
  * Per axis, the total delta combines two independent sources of motion that
  * both shift a field's on-screen position between updates: the field's own
@@ -90,7 +90,7 @@ export function computeMotionExtension(
   }
 
   const leading = (d: number): number => Math.min(300, 3 * Math.abs(d));
-  const trailing = (d: number): number => Math.min(64, Math.abs(d));
+  const trailing = (d: number): number => Math.min(32, Math.abs(d));
 
   return {
     left: dx < 0 ? leading(dx) : trailing(dx),

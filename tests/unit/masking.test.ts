@@ -498,12 +498,12 @@ describe('computeMotionExtension', () => {
     ).toEqual(zeroMotion);
   });
 
-  it('on a fast upward scroll (field moving up), extends the top (leading) edge up to 300 and the bottom (trailing) edge up to 64', () => {
+  it('on a fast upward scroll (field moving up), extends the top (leading) edge up to 300 and the bottom (trailing) edge up to 32', () => {
     // flick scroll: rect.y moves up by 150px in one frame (round-trip ~2-4 frames at 100-300px/frame)
     const nextRect: Rect = { ...fieldRect, y: fieldRect.y - 150 };
     const m = computeMotionExtension({ rects: [fieldRect], geometry }, { rects: [nextRect], geometry });
     expect(m.top).toBe(300); // min(300, 3*150) = 300
-    expect(m.bottom).toBe(64); // min(64, 150) = 64
+    expect(m.bottom).toBe(32); // min(32, 150) = 32
     expect(m.left).toBe(0);
     expect(m.right).toBe(0);
   });
@@ -512,7 +512,7 @@ describe('computeMotionExtension', () => {
     const next: WindowGeometry = { ...geometry, screenX: geometry.screenX + 20 };
     const m = computeMotionExtension({ rects: [fieldRect], geometry }, { rects: [fieldRect], geometry: next });
     expect(m.right).toBe(60); // min(300, 3*20)
-    expect(m.left).toBe(20); // min(64, 20)
+    expect(m.left).toBe(20); // min(32, 20)
     expect(m.top).toBe(0);
     expect(m.bottom).toBe(0);
   });
@@ -523,14 +523,14 @@ describe('computeMotionExtension', () => {
     const next: WindowGeometry = { ...geometry, screenX: geometry.screenX + 5 };
     const m = computeMotionExtension({ rects: [fieldRect], geometry }, { rects: [nextRect], geometry: next });
     expect(m.right).toBe(45); // min(300, 3*15)
-    expect(m.left).toBe(15); // min(64, 15)
+    expect(m.left).toBe(15); // min(32, 15)
   });
 
   it('caps the leading edge at 300 for very fast motion', () => {
     const nextRect: Rect = { ...fieldRect, x: fieldRect.x + 300 };
     const m = computeMotionExtension({ rects: [fieldRect], geometry }, { rects: [nextRect], geometry });
     expect(m.right).toBe(300);
-    expect(m.left).toBe(64); // trailing edge caps independently at 64
+    expect(m.left).toBe(32); // trailing edge caps independently at 32
   });
 
   it('falls back to 32 on all four edges when rect counts mismatch', () => {

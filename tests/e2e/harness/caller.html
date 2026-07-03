@@ -31,6 +31,50 @@
         ).data;
         return [d[0], d[1], d[2]];
       };
+      // Sample grid of RGB triples: (2*half+1) x (2*half+1) pixels spaced
+      // `spacing` px apart, centered at normalized (nx, ny), read via a
+      // single getImageData call. Used to measure local pixel variance: a
+      // frosted (pixelated) mask averages the harness's per-pixel random
+      // noise background (see tests/e2e/harness/form.html) down to a
+      // roughly-uniform gray over a neighborhood, while an unmasked field
+      // keeps sharp, uncorrelated pixel-to-pixel contrast — see variance()
+      // in extension.spec.ts.
+      //
+      // Defaults (half=48, spacing=1: a 97x97 grid spanning 96 captured
+      // -frame px) were picked empirically over many independent random
+      // draws and full-suite repeat runs across zoom 1, zoom 1.5 and pinch
+      // zoom (see thresholds/comments in extension.spec.ts): the frost's
+      // downscale block is only ~16 captured-frame px wide (see
+      // FROST_DOWNSCALE in src/interceptor/processor.ts), and page/pinch
+      // zoom raise the captured-frame-px-per-CSS-px ratio, which *shrinks*
+      // the number of independent random samples a block averages over
+      // (same physical block width, spread over relatively more of the
+      // noise's frame-px footprint). A window spanning several blocks'
+      // worth compensates by averaging over more independent samples;
+      // half=20 left the masked-variance ceiling under zoom/pinch
+      // uncomfortably close to the unmasked floor (occasional full-suite
+      // failures), half=32 improved it but still failed intermittently
+      // across repeated full-suite runs, and half=48 was the first size
+      // that held up across 14 consecutive full-suite runs.
+      window.__patch = (nx, ny, half = 48, spacing = 1) => {
+        const cx = Math.round(nx * canvas.width);
+        const cy = Math.round(ny * canvas.height);
+        const left = Math.min(Math.max(0, cx - half * spacing), canvas.width - 1);
+        const top = Math.min(Math.max(0, cy - half * spacing), canvas.height - 1);
+        const width = Math.min(canvas.width - left, half * 2 * spacing + 1);
+        const height = Math.min(canvas.height - top, half * 2 * spacing + 1);
+        const d = ctx.getImageData(left, top, width, height).data;
+        const pixels = [];
+        for (let row = 0; row <= 2 * half; row++) {
+          for (let col = 0; col <= 2 * half; col++) {
+            const px = Math.min(width - 1, col * spacing);
+            const py = Math.min(height - 1, row * spacing);
+            const idx = (py * width + px) * 4;
+            pixels.push([d[idx], d[idx + 1], d[idx + 2]]);
+          }
+        }
+        return pixels;
+      };
     </script>
   </body>
 </html>

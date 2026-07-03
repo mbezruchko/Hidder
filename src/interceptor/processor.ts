@@ -33,12 +33,23 @@ function trustedWorkerUrl(url: string): string {
   return ttPolicy ? (ttPolicy.createScriptURL(url) as string) : url;
 }
 
+// Each output block averages a >=16x16 source-px region, so glyphs and any
+// other fine detail are destroyed by construction (not just visually
+// obscured, as a low-opacity blur could be).
+const FROST_DOWNSCALE = 16;
+
 export function maskTransformer(
   getRects: () => Rect[],
   isReady?: () => boolean,
 ): Transformer<VideoFrame, VideoFrame> {
   let canvas: OffscreenCanvas | null = null;
   let ctx: OffscreenCanvasRenderingContext2D | null = null;
+  // Scratch canvas reused across rects/frames to downscale-then-upscale each
+  // mask region ("frost" it) without allocating per frame. Runs inside a
+  // Worker too (OffscreenCanvas is available there), so this closure needs
+  // no worker-specific handling.
+  let scratch: OffscreenCanvas | null = null;
+  let scratchCtx: OffscreenCanvasRenderingContext2D | null = null;
 
   return {
     transform(frame, controller) {
@@ -64,12 +75,46 @@ export function maskTransformer(
         controller.enqueue(frame); // cannot draw — fail open
         return;
       }
+      if (!scratch) {
+        scratch = new OffscreenCanvas(1, 1);
+        scratchCtx = scratch.getContext('2d');
+        if (scratchCtx) {
+          // Request the best available minification filter for the
+          // downscale draw below. Note: tested against a fine repeating
+          // test pattern and found to make no measurable difference in this
+          // engine (Chromium's canvas 2D minification already area-averages
+          // regardless of this hint) — kept as a defensive, spec-sanctioned
+          // signal in case that's engine/version-dependent.
+          scratchCtx.imageSmoothingEnabled = true;
+          scratchCtx.imageSmoothingQuality = 'high';
+        }
+      }
       ctx.drawImage(frame, 0, 0, w, h);
-      ctx.fillStyle = MASK_COLOR;
       for (const r of rects) {
+        const x = Math.round(r.x * w);
+        const y = Math.round(r.y * h);
+        const rw = Math.round(r.width * w);
+        const rh = Math.round(r.height * h);
+        if (rw <= 0 || rh <= 0 || !scratchCtx) continue;
+        // Downscale the mask region into a tiny scratch canvas (1px per
+        // FROST_DOWNSCALE source px, min 1px per side), then draw it back
+        // upscaled with smoothing on — that averaging is the "frost".
+        const sw = Math.max(1, Math.round(rw / FROST_DOWNSCALE));
+        const sh = Math.max(1, Math.round(rh / FROST_DOWNSCALE));
+        if (scratch.width !== sw || scratch.height !== sh) {
+          scratch.width = sw;
+          scratch.height = sh;
+        }
+        scratchCtx.clearRect(0, 0, sw, sh);
+        scratchCtx.drawImage(canvas, x, y, rw, rh, 0, 0, sw, sh);
+        ctx.save();
         ctx.beginPath();
-        ctx.roundRect(r.x * w, r.y * h, r.width * w, r.height * h, CORNER_RADIUS);
-        ctx.fill();
+        ctx.roundRect(x, y, rw, rh, CORNER_RADIUS);
+        ctx.clip();
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(scratch, 0, 0, sw, sh, x, y, rw, rh);
+        ctx.restore();
       }
       const masked = new VideoFrame(canvas, {
         timestamp: frame.timestamp,

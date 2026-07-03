@@ -1,8 +1,9 @@
 # hidder
 
 Chrome extension that hides email, login and password fields in browser screen
-sharing. You see your page normally; viewers of your shared screen see opaque
-masks over the sensitive fields.
+sharing. You see your page normally; viewers of your shared screen see the
+fields heavily pixelated (frosted) — no legible text, no glyph shapes,
+just a chunky mosaic of averaged color.
 
 ## How it works
 
