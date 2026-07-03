@@ -63,7 +63,7 @@ function wrapStream(stream: MediaStream): MediaStream {
   };
 
   let bailed = false;
-  const { track: masked, setRects } = createMaskingPipeline(src, workerSource, () => {
+  const { track: masked, setRects, dispose } = createMaskingPipeline(src, workerSource, () => {
     if (bailed) return;
     src.stop();
     end();
@@ -101,6 +101,11 @@ function wrapStream(stream: MediaStream): MediaStream {
     // and suppress the pipeline's onError (which would stop src) once we bail.
     bailed = true;
     sessions.delete(sessionId);
+    try {
+      dispose();
+    } catch {
+      /* best effort */
+    }
     try {
       nativeMaskedStop();
     } catch {

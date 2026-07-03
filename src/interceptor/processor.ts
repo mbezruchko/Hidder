@@ -45,49 +45,78 @@ export function createMaskingPipeline(
   src: MediaStreamVideoTrack,
   workerSource?: string | null,
   onError?: () => void,
-): { track: MediaStreamVideoTrack; setRects: (r: Rect[]) => void } {
+): { track: MediaStreamVideoTrack; setRects: (r: Rect[]) => void; dispose: () => void } {
   const processor = new MediaStreamTrackProcessor({ track: src });
   const generator = new MediaStreamTrackGenerator({ kind: 'video' });
+  let rects: Rect[] = [];
+
+  const runOnMainThread = () => {
+    processor.readable
+      .pipeThrough(new TransformStream(maskTransformer(() => rects)))
+      .pipeTo(generator.writable)
+      .catch(() => {
+        // mid-stream pipeline failure: nobody consumes frames anymore.
+        // Stop the source so the page's generator track ends cleanly and no
+        // unmasked capture keeps running without a consumer.
+        onError?.();
+      });
+  };
 
   if (workerSource) {
     try {
       const url = URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' }));
       const worker = new Worker(url);
       URL.revokeObjectURL(url);
-      // mid-stream pipeline failure inside the worker: nobody consumes frames
-      // anymore. Stop the source so the page's generator track ends cleanly.
-      worker.onerror = () => onError?.();
-      worker.onmessage = (e: MessageEvent) => {
-        if ((e.data as { kind?: string } | null)?.kind === 'pipe-error') onError?.();
+      // A CSP-blocked blob worker does NOT throw in the constructor in Chrome:
+      // it fires an async error event and its script never runs. So the
+      // streams are transferred only after the worker reports 'ready'; until
+      // then an error means "worker unavailable" and processing falls back to
+      // the main thread with the streams still usable here.
+      let mode: 'probing' | 'worker' | 'fallback' = 'probing';
+      worker.onerror = () => {
+        if (mode === 'probing') {
+          mode = 'fallback';
+          worker.terminate();
+          runOnMainThread();
+        } else if (mode === 'worker') {
+          // mid-stream failure inside the worker: nobody consumes frames
+          // anymore. Stop the source so the generator track ends cleanly.
+          onError?.();
+        }
       };
-      worker.postMessage(
-        { kind: 'pipe', readable: processor.readable, writable: generator.writable },
-        [processor.readable, generator.writable] as unknown as Transferable[],
-      );
+      worker.onmessage = (e: MessageEvent) => {
+        const kind = (e.data as { kind?: string } | null)?.kind;
+        if (kind === 'ready' && mode === 'probing') {
+          mode = 'worker';
+          worker.postMessage(
+            { kind: 'pipe', readable: processor.readable, writable: generator.writable },
+            [processor.readable, generator.writable] as unknown as Transferable[],
+          );
+          worker.postMessage({ kind: 'rects', rects });
+        } else if (kind === 'pipe-error') {
+          onError?.();
+        }
+      };
       src.addEventListener('ended', () => worker.terminate());
       return {
         track: generator as unknown as MediaStreamVideoTrack,
-        setRects: (r) => worker.postMessage({ kind: 'rects', rects: r }),
+        setRects: (r) => {
+          rects = r;
+          if (mode === 'worker') worker.postMessage({ kind: 'rects', rects: r });
+        },
+        dispose: () => worker.terminate(),
       };
     } catch {
-      // CSP blocked the blob worker — fall back to main-thread processing
+      // worker construction failed synchronously — main-thread fallback below
     }
   }
 
-  let rects: Rect[] = [];
-  processor.readable
-    .pipeThrough(new TransformStream(maskTransformer(() => rects)))
-    .pipeTo(generator.writable)
-    .catch(() => {
-      // mid-stream pipeline failure: nobody consumes frames anymore.
-      // Stop the source so the page's generator track ends cleanly and no
-      // unmasked capture keeps running without a consumer.
-      onError?.();
-    });
+  runOnMainThread();
   return {
     track: generator as unknown as MediaStreamVideoTrack,
     setRects: (r) => {
       rects = r;
     },
+    dispose: () => {},
   };
 }

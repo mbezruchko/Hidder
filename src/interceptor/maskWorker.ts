@@ -13,6 +13,12 @@ interface RectsMessage {
 
 let rects: Rect[] = [];
 
+// Announce startup: the main thread transfers the streams only after this,
+// so a CSP-blocked worker (whose script never runs) is detected via the
+// error event and the pipeline falls back to the main thread with the
+// streams still intact (untransferred).
+self.postMessage({ kind: 'ready' });
+
 self.onmessage = (e: MessageEvent<PipeMessage | RectsMessage>) => {
   const msg = e.data;
   if (msg.kind === 'rects') {

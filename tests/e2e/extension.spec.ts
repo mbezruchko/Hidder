@@ -21,8 +21,13 @@ function approx(actual: number[], expected: [number, number, number], tol = 12):
 
 test.beforeAll(async () => {
   server = http.createServer((req, res) => {
-    const file = req.url === '/caller.html' ? 'caller.html' : 'form.html';
+    const isCaller = req.url === '/caller.html' || req.url === '/caller-csp.html';
+    const file = isCaller ? 'caller.html' : 'form.html';
     res.setHeader('content-type', 'text/html');
+    if (req.url === '/caller-csp.html') {
+      // blocks the blob mask worker — forces the main-thread fallback path
+      res.setHeader('content-security-policy', "worker-src 'none'");
+    }
     res.end(readFileSync(path.join(HARNESS, file)));
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -85,6 +90,30 @@ test('masks sensitive fields in a tab share, leaves the rest untouched', async (
   expect(approx(await pixelAt(caller, points.plain.nx, points.plain.ny), WHITE)).toBe(true);
   // far corner untouched
   expect(approx(await pixelAt(caller, 0.95, 0.95), WHITE)).toBe(true);
+
+  await caller.close();
+  await form.close();
+});
+
+test('masks fields when page CSP blocks blob workers (main-thread fallback)', async () => {
+  const form = await context.newPage();
+  await form.goto(`${baseUrl}/form.html`);
+  const caller = await context.newPage();
+  await caller.goto(`${baseUrl}/caller-csp.html`);
+  await caller.click('#start');
+  await caller.waitForFunction(() => (window as never as { __frames?: number }).__frames! > 5);
+
+  const email = await form.evaluate(() => {
+    const r = document.getElementById('email')!.getBoundingClientRect();
+    return {
+      nx: (r.x + r.width / 2) / window.innerWidth,
+      ny: (r.y + r.height / 2) / window.innerHeight,
+    };
+  });
+
+  await expect
+    .poll(async () => approx(await pixelAt(caller, email.nx, email.ny), MASK_RGB), { timeout: 10_000 })
+    .toBe(true);
 
   await caller.close();
   await form.close();
