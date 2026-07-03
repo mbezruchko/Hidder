@@ -48,27 +48,6 @@ function wrapStream(stream: MediaStream): MediaStream {
   const surface = (settings.displaySurface ?? 'monitor') as DisplaySurface;
   const sessionId = crypto.randomUUID();
 
-  let rects: Rect[] = [];
-  const masked = createMaskingPipeline(src, () => rects);
-  sessions.set(sessionId, (r) => {
-    rects = r;
-  });
-
-  forwardTrackInterface(masked, src);
-
-  post({
-    kind: 'session-started',
-    sessionId,
-    surface,
-    frameWidth: settings.width ?? 0,
-    frameHeight: settings.height ?? 0,
-    captureHandle: readCaptureHandle(src),
-  });
-
-  src.addEventListener('capturehandlechange', () => {
-    post({ kind: 'capture-handle-changed', sessionId, captureHandle: readCaptureHandle(src) });
-  });
-
   let ended = false;
   const end = () => {
     if (ended) return;
@@ -76,16 +55,51 @@ function wrapStream(stream: MediaStream): MediaStream {
     sessions.delete(sessionId);
     post({ kind: 'session-ended', sessionId });
   };
-  src.addEventListener('ended', end);
 
-  const originalStop = masked.stop.bind(masked);
-  masked.stop = () => {
+  let rects: Rect[] = [];
+  const masked = createMaskingPipeline(src, () => rects, () => {
     src.stop();
-    originalStop();
     end();
-  };
+  });
+  sessions.set(sessionId, (r) => {
+    rects = r;
+  });
 
-  return new MediaStream([masked, ...stream.getAudioTracks()]);
+  try {
+    forwardTrackInterface(masked, src);
+
+    post({
+      kind: 'session-started',
+      sessionId,
+      surface,
+      frameWidth: settings.width ?? 0,
+      frameHeight: settings.height ?? 0,
+      captureHandle: readCaptureHandle(src),
+    });
+
+    src.addEventListener('capturehandlechange', () => {
+      post({ kind: 'capture-handle-changed', sessionId, captureHandle: readCaptureHandle(src) });
+    });
+
+    src.addEventListener('ended', end);
+
+    const originalStop = masked.stop.bind(masked);
+    masked.stop = () => {
+      src.stop();
+      originalStop();
+      end();
+    };
+
+    return new MediaStream([masked, ...stream.getAudioTracks()]);
+  } catch (err) {
+    sessions.delete(sessionId);
+    try {
+      masked.stop();
+    } catch {
+      /* best effort */
+    }
+    throw err;
+  }
 }
 
 const original = MediaDevices.prototype.getDisplayMedia;

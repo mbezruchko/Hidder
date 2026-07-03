@@ -44,6 +44,7 @@ export function maskTransformer(getRects: () => Rect[]): Transformer<VideoFrame,
 export function createMaskingPipeline(
   src: MediaStreamVideoTrack,
   getRects: () => Rect[],
+  onError?: () => void,
 ): MediaStreamVideoTrack {
   const processor = new MediaStreamTrackProcessor({ track: src });
   const generator = new MediaStreamTrackGenerator({ kind: 'video' });
@@ -51,7 +52,10 @@ export function createMaskingPipeline(
     .pipeThrough(new TransformStream(maskTransformer(getRects)))
     .pipeTo(generator.writable)
     .catch(() => {
-      // pipeline broke mid-stream; the source track keeps the page's call alive
+      // mid-stream pipeline failure: nobody consumes frames anymore.
+      // Stop the source so the page's generator track ends cleanly and no
+      // unmasked capture keeps running without a consumer.
+      onError?.();
     });
   return generator as unknown as MediaStreamVideoTrack;
 }
