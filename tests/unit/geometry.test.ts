@@ -61,6 +61,10 @@ describe('normalizeTabRect', () => {
       x: 100 / 980, y: 50 / 500, width: 200 / 980, height: 30 / 500,
     });
   });
+  it('drops rects when geometry dimensions are zero (NaN guard)', () => {
+    const broken = { ...geometry, innerWidth: 0, innerHeight: 0 };
+    expect(normalizeTabRect(rect, broken)).toBeNull();
+  });
 });
 
 describe('normalizeWindowRect', () => {
