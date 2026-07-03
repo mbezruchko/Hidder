@@ -16,6 +16,7 @@ const options = {
     background: 'src/background/index.ts',
     tracker: 'src/tracker/index.ts',
     interceptor: 'src/interceptor/index.ts',
+    maskWorker: 'src/interceptor/maskWorker.ts',
     popup: 'src/popup/popup.ts',
   },
   logLevel: 'info',

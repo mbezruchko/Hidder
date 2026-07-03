@@ -48,7 +48,8 @@ export type MainWorldMessage =
 
 /** isolated world (bridge) -> MAIN world (processor). */
 export type IsolatedWorldMessage =
-  | { kind: 'mask-rects'; sessionId: string; rects: Rect[] };
+  | { kind: 'mask-rects'; sessionId: string; rects: Rect[] }
+  | { kind: 'worker-source'; code: string };
 
 // ---- chrome.runtime port between isolated content script and background ----
 

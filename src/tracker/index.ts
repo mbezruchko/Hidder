@@ -155,4 +155,18 @@ window.addEventListener('message', (e: MessageEvent) => {
 
 connect();
 
+if (topFrame) {
+  void fetch(chrome.runtime.getURL('maskWorker.js'))
+    .then((r) => r.text())
+    .then((code) => {
+      window.postMessage(
+        { source: BUS_SOURCE, payload: { kind: 'worker-source', code } } satisfies BusEnvelope,
+        '*',
+      );
+    })
+    .catch(() => {
+      // worker bundle unavailable — MAIN world keeps main-thread processing
+    });
+}
+
 export {}; // keep this file a module
