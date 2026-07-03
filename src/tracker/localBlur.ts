@@ -12,8 +12,7 @@ function pruneDetached(): void {
   }
 }
 
-export function applyLocalBlur(doc: Document): void {
-  pruneDetached();
+function blurDocument(doc: Document): void {
   for (const el of findSensitiveInputs(doc)) {
     if (!previous.has(el)) {
       previous.set(el, el.style.filter);
@@ -22,6 +21,24 @@ export function applyLocalBlur(doc: Document): void {
     }
     el.style.setProperty('filter', BLUR, 'important');
   }
+
+  // Same-origin iframes no longer self-blur (see tracker/index.ts), so the
+  // top frame's local-blur fallback must cover their fields too.
+  for (const iframe of Array.from(doc.querySelectorAll('iframe'))) {
+    let innerDoc: Document | null = null;
+    try {
+      innerDoc = iframe.contentDocument; // throws/null for cross-origin
+    } catch {
+      continue;
+    }
+    if (!innerDoc) continue;
+    blurDocument(innerDoc);
+  }
+}
+
+export function applyLocalBlur(doc: Document): void {
+  pruneDetached();
+  blurDocument(doc);
 }
 
 export function removeLocalBlur(): void {

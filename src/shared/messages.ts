@@ -63,7 +63,7 @@ export type PortToBackground =
 
 /** background -> content script. mask-rects is relayed on to the MAIN world. */
 export type PortFromBackground =
-  | { kind: 'tracking-start' }
+  | { kind: 'tracking-start'; blurIframes: boolean }
   | { kind: 'tracking-stop' }
   | { kind: 'local-blur'; on: boolean }
   | IsolatedWorldMessage;

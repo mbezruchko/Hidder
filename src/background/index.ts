@@ -27,6 +27,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.enabled) {
     enabled = Boolean(changes.enabled.newValue);
     recompute();
+    // iframe trackers gate their self-blur on this flag; re-arm them on toggle.
+    if (sessions.size > 0) broadcast({ kind: 'tracking-start', blurIframes: enabled });
   }
 });
 
@@ -79,7 +81,7 @@ function handleMessage(conn: Conn, msg: PortToBackground): void {
           geometry: null,
         };
       }
-      if (sessions.size > 0) sendTo(conn, { kind: 'tracking-start' });
+      if (sessions.size > 0) sendTo(conn, { kind: 'tracking-start', blurIframes: enabled });
       break;
     case 'fields-update':
       if (conn.state) {
@@ -102,7 +104,7 @@ function handleMessage(conn: Conn, msg: PortToBackground): void {
           captureHandle: msg.captureHandle,
         },
       });
-      if (wasIdle) broadcast({ kind: 'tracking-start' });
+      if (wasIdle) broadcast({ kind: 'tracking-start', blurIframes: enabled });
       recompute();
       break;
     }

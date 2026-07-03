@@ -12,6 +12,19 @@ import { collectFieldRects } from './scanner';
 import { applyLocalBlur, removeLocalBlur } from './localBlur';
 
 const topFrame = window === window.top;
+// Same-origin iframe fields are already covered by the top frame's rect
+// composition (see scanner.ts), so only cross-origin iframes — invisible to
+// the top frame's DOM walk — need their own local blur fallback.
+const crossOriginFrame =
+  !topFrame &&
+  (() => {
+    try {
+      void window.top!.document;
+      return false;
+    } catch {
+      return true;
+    }
+  })();
 const POLL_MS = 100;
 const IFRAME_POLL_MS = 500;
 const RECONNECT_MS = 1000;
@@ -33,6 +46,7 @@ if (topFrame) {
 let port: chrome.runtime.Port | null = null;
 let tracking = false;
 let localBlurOn = false;
+let blurIframesFlag = false; // only meaningful for cross-origin iframes
 let pollTimer: number | undefined;
 let lastSent = '';
 const pendingMainMessages: MainWorldMessage[] = [];
@@ -78,14 +92,23 @@ function poll(): void {
   send(update);
 }
 
-function startTracking(): void {
+function startTracking(blurIframes: boolean): void {
+  if (!topFrame) {
+    // React to the flag even if tracking is already active (e.g. the toggle
+    // flips mid-share): startTracking is idempotent but must still transition
+    // self-blur on/off both ways.
+    blurIframesFlag = blurIframes;
+    if (crossOriginFrame && blurIframesFlag) {
+      localBlurOn = true;
+      applyLocalBlur(document);
+    } else if (localBlurOn) {
+      localBlurOn = false;
+      removeLocalBlur();
+    }
+  }
   if (tracking) return;
   tracking = true;
   lastSent = '';
-  if (!topFrame) {
-    localBlurOn = true;
-    applyLocalBlur(document);
-  }
   pollTimer = window.setInterval(poll, topFrame ? POLL_MS : IFRAME_POLL_MS);
   poll();
 }
@@ -101,7 +124,7 @@ function stopTracking(): void {
 function handlePortMessage(msg: PortFromBackground): void {
   switch (msg.kind) {
     case 'tracking-start':
-      startTracking();
+      startTracking(msg.blurIframes);
       break;
     case 'tracking-stop':
       stopTracking();
