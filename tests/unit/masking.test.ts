@@ -108,6 +108,40 @@ describe('decideMasking', () => {
       );
       expect(d.blurTabIds).toEqual([1]);
     });
+
+    const fullscreenGeometry: WindowGeometry = {
+      screenX: 0,
+      screenY: 0,
+      outerWidth: 2400,
+      outerHeight: 1300,
+      innerWidth: 2400,
+      innerHeight: 1200,
+      screenWidth: 2560,
+      screenHeight: 1440,
+    };
+
+    it('maps via monitor fallback when no window matches but frame equals screen size', () => {
+      const d = decideMasking(
+        session({ surface: 'window', frameWidth: 2560, frameHeight: 1440 }),
+        [tracker({ tabId: 1, geometry: fullscreenGeometry })],
+        true,
+      );
+      expect(d.blurTabIds).toEqual([]);
+      expect(d.maskRects).toHaveLength(1);
+      // sideOffset=(2400-2400)/2=0, topOffset=1300-1200=100, padding 4
+      expect(d.maskRects[0]!.x).toBeCloseTo((0 + 0 + 100 - 4) / 2560, 5);
+      expect(d.maskRects[0]!.y).toBeCloseTo((0 + 100 + 100 - 4) / 1440, 5);
+    });
+
+    it('keeps local blur when frame does not equal screen size', () => {
+      const d = decideMasking(
+        session({ surface: 'window', frameWidth: 2000, frameHeight: 1125 }),
+        [tracker({ tabId: 1, geometry: fullscreenGeometry })],
+        true,
+      );
+      expect(d.maskRects).toEqual([]);
+      expect(d.blurTabIds).toEqual([1]);
+    });
   });
 
   describe('monitor surface', () => {

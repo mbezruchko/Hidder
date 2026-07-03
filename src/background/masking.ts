@@ -40,6 +40,18 @@ function mapRects(t: TrackerState, normalize: Normalizer): Rect[] {
     .filter((r): r is Rect => r !== null);
 }
 
+type MonitorMapResult = { rects: Rect[] } | { blurred: true; reason: 'aspect-mismatch' | 'rects-out-of-frame' };
+
+/** Shared per-tracker monitor-style mapping, used by the monitor branch and
+ * the window-surface monitor fallback below. */
+function monitorRectsOrBlur(t: TrackerState, frameWidth: number, frameHeight: number): MonitorMapResult {
+  if (!monitorMatchesFrame(t.geometry!, frameWidth, frameHeight)) {
+    return { blurred: true, reason: 'aspect-mismatch' };
+  }
+  const rects = mapRects(t, normalizeMonitorRect);
+  return rects.length === 0 ? { blurred: true, reason: 'rects-out-of-frame' } : { rects };
+}
+
 function screenOf(t: TrackerState): string {
   return t.geometry ? `${t.geometry.screenWidth}x${t.geometry.screenHeight}` : 'no-geometry';
 }
@@ -129,33 +141,58 @@ export function decideMasking(
     );
 
     let decision: MaskingDecision;
-    let matchedTabId: number | null = null;
-    let matchedRects: Rect[] = [];
+    const outcomeByTabId = new Map<number, string>();
+
     if (candidates.length === 1) {
       const t = candidates[0]!;
-      matchedTabId = t.tabId;
-      matchedRects = mapRects(t, normalizeWindowRect);
+      const rects = mapRects(t, normalizeWindowRect);
       decision =
-        matchedRects.length === 0
+        rects.length === 0
           ? { maskRects: [], blurTabIds: [t.tabId] }
-          : { maskRects: matchedRects, blurTabIds: [] };
-    } else {
+          : { maskRects: rects, blurTabIds: [] };
+      outcomeByTabId.set(t.tabId, rects.length === 0 ? 'blur:unmapped-rects' : `masked:${rects.length}`);
+      for (const other of visibleWithFields) {
+        if (other.tabId === t.tabId) continue;
+        outcomeByTabId.set(other.tabId, 'blur:no-aspect-match');
+      }
+    } else if (candidates.length > 1) {
       decision = { maskRects: [], blurTabIds: visibleWithFields.map((t) => t.tabId) };
+      for (const t of visibleWithFields) {
+        outcomeByTabId.set(t.tabId, candidates.includes(t) ? 'blur:ambiguous-candidates' : 'blur:no-aspect-match');
+      }
+    } else {
+      // Some Chromium forks report full-screen captures as displaySurface 'window'.
+      // When no window aspect-matches but the frame is exactly a tracker's native
+      // screen size, treat it as an unscaled monitor capture — the mapping is
+      // unambiguous, and a real (non-fullscreen) window share can never have
+      // frame dims equal to the full screen, so this cannot mis-place masks.
+      const maskRects: Rect[] = [];
+      const blurTabIds: number[] = [];
+      for (const t of visibleWithFields) {
+        const isNativeScreenCapture =
+          t.geometry!.screenWidth === session.frameWidth && t.geometry!.screenHeight === session.frameHeight;
+        if (!isNativeScreenCapture) {
+          blurTabIds.push(t.tabId);
+          outcomeByTabId.set(t.tabId, 'blur:no-aspect-match');
+          continue;
+        }
+        const result = monitorRectsOrBlur(t, session.frameWidth, session.frameHeight);
+        if ('blurred' in result) {
+          blurTabIds.push(t.tabId);
+          outcomeByTabId.set(t.tabId, 'blur:unmapped-rects');
+        } else {
+          maskRects.push(...result.rects);
+          outcomeByTabId.set(t.tabId, `masked:${result.rects.length} (monitor-fallback)`);
+        }
+      }
+      decision = { maskRects, blurTabIds };
     }
 
     const debugTrackers = trackers.map((t) => {
       if (!t.visible) return trackerDebug(t, 'skipped:hidden');
       if (t.rects.length === 0) return trackerDebug(t, 'skipped:no-fields');
       if (t.geometry === null) return trackerDebug(t, 'blur:no-geometry');
-      const matchesAspect = windowMatchesFrame(t.geometry, session.frameWidth, session.frameHeight);
-      if (!matchesAspect) return trackerDebug(t, 'blur:no-aspect-match');
-      if (t.tabId === matchedTabId) {
-        return trackerDebug(
-          t,
-          matchedRects.length === 0 ? 'blur:unmapped-rects' : `masked:${matchedRects.length}`,
-        );
-      }
-      return trackerDebug(t, 'blur:ambiguous-candidates');
+      return trackerDebug(t, outcomeByTabId.get(t.tabId)!);
     });
     return finish(session, enabled, decision, debugTrackers);
   }
@@ -177,18 +214,15 @@ export function decideMasking(
       debugTrackers.push(trackerDebug(t, 'blur:no-geometry'));
       continue;
     }
-    if (!monitorMatchesFrame(t.geometry, session.frameWidth, session.frameHeight)) {
+    const result = monitorRectsOrBlur(t, session.frameWidth, session.frameHeight);
+    if ('blurred' in result) {
       blurTabIds.push(t.tabId);
-      debugTrackers.push(trackerDebug(t, 'blur:aspect-mismatch'));
-      continue;
-    }
-    const rects = mapRects(t, normalizeMonitorRect);
-    if (rects.length === 0) {
-      blurTabIds.push(t.tabId);
-      debugTrackers.push(trackerDebug(t, 'blur:rects-out-of-frame'));
+      debugTrackers.push(
+        trackerDebug(t, result.reason === 'aspect-mismatch' ? 'blur:aspect-mismatch' : 'blur:rects-out-of-frame'),
+      );
     } else {
-      maskRects.push(...rects);
-      debugTrackers.push(trackerDebug(t, `masked:${rects.length}`));
+      maskRects.push(...result.rects);
+      debugTrackers.push(trackerDebug(t, `masked:${result.rects.length}`));
     }
   }
   return finish(session, enabled, { maskRects, blurTabIds }, debugTrackers);
