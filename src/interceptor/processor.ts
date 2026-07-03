@@ -3,12 +3,22 @@ import type { Rect } from '../shared/messages';
 export const MASK_COLOR = '#5f6368';
 const CORNER_RADIUS = 6;
 
-export function maskTransformer(getRects: () => Rect[]): Transformer<VideoFrame, VideoFrame> {
+export function maskTransformer(
+  getRects: () => Rect[],
+  isReady?: () => boolean,
+): Transformer<VideoFrame, VideoFrame> {
   let canvas: OffscreenCanvas | null = null;
   let ctx: OffscreenCanvasRenderingContext2D | null = null;
 
   return {
     transform(frame, controller) {
+      if (isReady && !isReady()) {
+        // Hold live frames until the first real masking decision arrives (or
+        // a fail-open deadline passes) so a capture never briefly leaks
+        // unmasked frames while the session/tracking round trip is in flight.
+        frame.close();
+        return;
+      }
       const rects = getRects();
       if (rects.length === 0) {
         controller.enqueue(frame); // passthrough: near-zero cost
@@ -49,10 +59,17 @@ export function createMaskingPipeline(
   const processor = new MediaStreamTrackProcessor({ track: src });
   const generator = new MediaStreamTrackGenerator({ kind: 'video' });
   let rects: Rect[] = [];
+  // Hold frames (in the main-thread/fallback pipeline) until the first real
+  // mask-rects delivery, or this deadline, whichever comes first. The
+  // background always sends a mask-rects (possibly empty) right after
+  // session registration, so the deadline is a fail-open backstop.
+  let rectsReceived = false;
+  const startedAt = Date.now();
+  const ready = () => rectsReceived || Date.now() - startedAt > 500;
 
   const runOnMainThread = () => {
     processor.readable
-      .pipeThrough(new TransformStream(maskTransformer(() => rects)))
+      .pipeThrough(new TransformStream(maskTransformer(() => rects, ready)))
       .pipeTo(generator.writable)
       .catch(() => {
         // mid-stream pipeline failure: nobody consumes frames anymore.
@@ -101,10 +118,17 @@ export function createMaskingPipeline(
           clearTimeout(probeTimer);
           mode = 'worker';
           worker.postMessage(
-            { kind: 'pipe', readable: processor.readable, writable: generator.writable },
+            {
+              kind: 'pipe',
+              readable: processor.readable,
+              writable: generator.writable,
+              holdDeadlineMs: 500,
+            },
             [processor.readable, generator.writable] as unknown as Transferable[],
           );
-          worker.postMessage({ kind: 'rects', rects });
+          // Only forward a real rects delivery (not the initial empty
+          // default) — the worker holds frames itself until it sees one.
+          if (rectsReceived) worker.postMessage({ kind: 'rects', rects });
         } else if (kind === 'pipe-error') {
           onError?.();
         }
@@ -114,6 +138,7 @@ export function createMaskingPipeline(
         track: generator as unknown as MediaStreamVideoTrack,
         setRects: (r) => {
           rects = r;
+          rectsReceived = true;
           if (mode === 'worker') worker.postMessage({ kind: 'rects', rects: r });
         },
         dispose: () => worker.terminate(),
@@ -128,6 +153,7 @@ export function createMaskingPipeline(
     track: generator as unknown as MediaStreamVideoTrack,
     setRects: (r) => {
       rects = r;
+      rectsReceived = true;
     },
     dispose: () => {},
   };
