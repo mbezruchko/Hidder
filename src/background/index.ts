@@ -1,1 +1,168 @@
-console.debug('[hidder] background loaded');
+import {
+  PORT_NAME,
+  type PortFromBackground,
+  type PortToBackground,
+  type StatusRequest,
+  type StatusResponse,
+} from '../shared/messages';
+import { decideMasking, type SessionState, type TrackerState } from './masking';
+
+interface Conn {
+  port: chrome.runtime.Port;
+  tabId: number;
+  topFrame: boolean;
+  state: TrackerState | null; // null until tracker-hello (top frames only)
+}
+
+const conns = new Set<Conn>();
+const sessions = new Map<string, { conn: Conn; state: SessionState }>();
+let enabled = true;
+let lastMaskCount = 0;
+
+void chrome.storage.local.get({ enabled: true }).then((v) => {
+  enabled = Boolean(v.enabled);
+  recompute();
+});
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes.enabled) {
+    enabled = Boolean(changes.enabled.newValue);
+    recompute();
+  }
+});
+
+function sendTo(conn: Conn, msg: PortFromBackground): void {
+  try {
+    conn.port.postMessage(msg);
+  } catch {
+    // disconnected; onDisconnect cleans up
+  }
+}
+
+function broadcast(msg: PortFromBackground): void {
+  for (const conn of conns) sendTo(conn, msg);
+}
+
+function trackerStates(): TrackerState[] {
+  return [...conns]
+    .filter((c) => c.topFrame && c.state !== null)
+    .map((c) => c.state!);
+}
+
+function recompute(): void {
+  const states = trackerStates();
+  const blur = new Set<number>();
+  let maskCount = 0;
+
+  for (const { conn, state } of sessions.values()) {
+    const decision = decideMasking(state, states, enabled);
+    maskCount += decision.maskRects.length;
+    sendTo(conn, { kind: 'mask-rects', sessionId: state.sessionId, rects: decision.maskRects });
+    for (const id of decision.blurTabIds) blur.add(id);
+  }
+  lastMaskCount = maskCount;
+
+  for (const conn of conns) {
+    if (!conn.topFrame) continue;
+    sendTo(conn, { kind: 'local-blur', on: enabled && blur.has(conn.tabId) });
+  }
+}
+
+function handleMessage(conn: Conn, msg: PortToBackground): void {
+  switch (msg.kind) {
+    case 'tracker-hello':
+      if (conn.topFrame) {
+        conn.state = {
+          tabId: conn.tabId,
+          captureHandle: msg.captureHandle,
+          visible: true,
+          rects: [],
+          geometry: null,
+        };
+      }
+      if (sessions.size > 0) sendTo(conn, { kind: 'tracking-start' });
+      break;
+    case 'fields-update':
+      if (conn.state) {
+        conn.state.rects = msg.rects;
+        conn.state.geometry = msg.geometry;
+        conn.state.visible = msg.visible;
+        recompute();
+      }
+      break;
+    case 'session-started': {
+      const wasIdle = sessions.size === 0;
+      sessions.set(msg.sessionId, {
+        conn,
+        state: {
+          sessionId: msg.sessionId,
+          tabId: conn.tabId,
+          surface: msg.surface,
+          frameWidth: msg.frameWidth,
+          frameHeight: msg.frameHeight,
+          captureHandle: msg.captureHandle,
+        },
+      });
+      if (wasIdle) broadcast({ kind: 'tracking-start' });
+      recompute();
+      break;
+    }
+    case 'capture-handle-changed': {
+      const s = sessions.get(msg.sessionId);
+      if (s) {
+        s.state.captureHandle = msg.captureHandle;
+        recompute();
+      }
+      break;
+    }
+    case 'session-ended':
+      endSession(msg.sessionId);
+      break;
+  }
+}
+
+function endSession(sessionId: string): void {
+  sessions.delete(sessionId);
+  if (sessions.size === 0) {
+    lastMaskCount = 0;
+    broadcast({ kind: 'tracking-stop' });
+  } else {
+    recompute();
+  }
+}
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== PORT_NAME) return;
+  const tabId = port.sender?.tab?.id;
+  if (tabId === undefined) return;
+  const conn: Conn = { port, tabId, topFrame: false, state: null };
+  conns.add(conn);
+  port.onMessage.addListener((msg: PortToBackground) => {
+    if (msg.kind === 'tracker-hello') conn.topFrame = msg.topFrame;
+    handleMessage(conn, msg);
+  });
+  port.onDisconnect.addListener(() => {
+    conns.delete(conn);
+    // capturing tab went away -> its sessions are dead
+    for (const [id, s] of sessions) {
+      if (s.conn === conn) endSession(id);
+    }
+    recompute();
+  });
+});
+
+chrome.runtime.onMessage.addListener(
+  (msg: StatusRequest, _sender, sendResponse: (r: StatusResponse) => void) => {
+    if (msg?.kind === 'get-status') {
+      sendResponse({ sharing: sessions.size > 0, maskedFieldCount: lastMaskCount });
+    }
+    return false;
+  },
+);
+
+// e2e debug hook (harmless in production; not reachable from web pages)
+(globalThis as Record<string, unknown>).__hidderDebug = () => ({
+  sessions: sessions.size,
+  trackers: conns.size,
+  enabled,
+  lastMaskCount,
+});
