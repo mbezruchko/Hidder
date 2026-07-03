@@ -1,0 +1,36 @@
+<!doctype html>
+<html>
+  <head><meta charset="utf-8" /><title>HidderCaller</title></head>
+  <body>
+    <button id="start">start share</button>
+    <canvas id="out"></canvas>
+    <script>
+      const canvas = document.getElementById('out');
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      document.getElementById('start').addEventListener('click', async () => {
+        const stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+        window.__track = stream.getVideoTracks()[0];
+        const video = document.createElement('video');
+        video.srcObject = stream;
+        await video.play();
+        (function draw() {
+          if (video.videoWidth > 0) {
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            ctx.drawImage(video, 0, 0);
+            window.__frames = (window.__frames || 0) + 1;
+          }
+          requestAnimationFrame(draw);
+        })();
+      });
+      window.__pixel = (nx, ny) => {
+        const d = ctx.getImageData(
+          Math.min(canvas.width - 1, Math.round(nx * canvas.width)),
+          Math.min(canvas.height - 1, Math.round(ny * canvas.height)),
+          1, 1,
+        ).data;
+        return [d[0], d[1], d[2]];
+      };
+    </script>
+  </body>
+</html>
