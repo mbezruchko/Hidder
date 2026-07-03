@@ -18,7 +18,18 @@ export function clampNormalized(r: Rect): Rect | null {
   return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
 }
 
+// Prefer pointer-calibrated offsets (exact) over the outer/inner heuristic,
+// which assumes all window chrome sits above the viewport — false for
+// browsers with bottom or misreported chrome (e.g. Dia), where it overshoots
+// the vertical offset by the bottom-chrome height.
+//
+// Caveat: client coords (from pointer events) are CSS px at the page's zoom
+// level, while screen coords are not; this mapping assumes zoom is 100% —
+// the same assumption the legacy outer/inner heuristic already makes.
 function chromeOffsets(g: WindowGeometry): { side: number; top: number } {
+  if (g.viewportOffsetX !== undefined && g.viewportOffsetY !== undefined) {
+    return { side: g.viewportOffsetX, top: g.viewportOffsetY };
+  }
   return {
     side: (g.outerWidth - g.innerWidth) / 2,
     top: g.outerHeight - g.innerHeight,

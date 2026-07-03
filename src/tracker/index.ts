@@ -49,6 +49,20 @@ let localBlurOn = false;
 let blurIframesFlag = false; // only meaningful for cross-origin iframes
 let pollTimer: number | undefined;
 let lastSent = '';
+// Pointer-event calibration of the viewport origin relative to the window
+// origin (see snapshotGeometry / chromeOffsets in shared/geometry.ts).
+// Registered unconditionally at script start — cheap, and calibration data
+// must already exist before a share/track session begins.
+let viewportOffsetX: number | undefined;
+let viewportOffsetY: number | undefined;
+if (topFrame) {
+  const calibrate = (e: MouseEvent): void => {
+    viewportOffsetX = e.screenX - e.clientX - window.screenX;
+    viewportOffsetY = e.screenY - e.clientY - window.screenY;
+  };
+  window.addEventListener('mousemove', calibrate, { passive: true, capture: true });
+  window.addEventListener('mousedown', calibrate, { passive: true, capture: true });
+}
 const pendingMainMessages: MainWorldMessage[] = [];
 // Cache of live 'session-started' payloads, keyed by sessionId. The capturing
 // tab's bridge sees every session-lifecycle message, so it can re-announce
@@ -65,6 +79,8 @@ function snapshotGeometry(): WindowGeometry {
     innerHeight: window.innerHeight,
     screenWidth: window.screen.width,
     screenHeight: window.screen.height,
+    viewportOffsetX,
+    viewportOffsetY,
   };
 }
 
