@@ -63,7 +63,7 @@ describe('normalizeTabRect', () => {
   });
   it('drops rects when geometry dimensions are zero (NaN guard)', () => {
     const broken = { ...geometry, innerWidth: 0, innerHeight: 0 };
-    expect(normalizeTabRect(rect, broken)).toBeNull();
+    expect(normalizeTabRect({ x: 0, y: 0, width: 0, height: 0 }, broken)).toBeNull();
   });
 });
 
