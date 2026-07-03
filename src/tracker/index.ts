@@ -59,11 +59,9 @@ function send(msg: PortToBackground): void {
 }
 
 function poll(): void {
-  if (!topFrame) {
-    // iframe self-protection: keep newly added fields blurred while tracking
-    if (localBlurOn) applyLocalBlur(document);
-    return;
-  }
+  // self-protection: keep fields blurred even if the page resets inline styles
+  if (localBlurOn) applyLocalBlur(document);
+  if (!topFrame) return;
   const update = {
     kind: 'fields-update' as const,
     rects: collectFieldRects(document),
@@ -74,7 +72,6 @@ function poll(): void {
   if (key === lastSent) return;
   lastSent = key;
   send(update);
-  if (localBlurOn) applyLocalBlur(document); // keep newly added fields covered
 }
 
 function startTracking(): void {
