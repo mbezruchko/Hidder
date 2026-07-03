@@ -10,7 +10,12 @@ import {
 } from '../shared/messages';
 import { collectFieldRects } from './scanner';
 import { applyLocalBlur, removeLocalBlur } from './localBlur';
-import { currentVisualViewport, toVisualPoint, toVisualRect } from './viewportTransform';
+import {
+  currentVisualViewport,
+  rescalePointerClient,
+  toVisualPoint,
+  toVisualRect,
+} from './viewportTransform';
 
 // Guard against double-activation in this frame: injectIntoExistingTabs (background)
 // can inject this script into a page that already has a live tracker from before an
@@ -76,10 +81,26 @@ let lastSent = '';
 // independent px. The tracker has no way to read the page's zoom factor
 // (only the background can, via chrome.tabs.getZoom), so it now forwards the
 // raw sample and leaves the zoom-aware subtraction to the background.
-let pointer: { screenX: number; screenY: number; clientX: number; clientY: number } | undefined;
+//
+// screenX/screenY are stored window-relative (relScreenX/relScreenY), not
+// absolute — an absolute sample goes stale the instant the window moves
+// without the mouse moving. dpr is captured alongside clientX/clientY so
+// snapshotGeometry can detect zoom drift between the sample and the next
+// poll tick (see rescalePointerClient in viewportTransform.ts) — a stale
+// sample's clientX/clientY are in OLD-zoom layout px, and without rescaling
+// they'd be multiplied by the NEW zoom in normalizeToDip.
+let pointer:
+  | { relScreenX: number; relScreenY: number; clientX: number; clientY: number; dpr: number }
+  | undefined;
 if (topFrame) {
   const calibrate = (e: MouseEvent): void => {
-    pointer = { screenX: e.screenX, screenY: e.screenY, clientX: e.clientX, clientY: e.clientY };
+    pointer = {
+      relScreenX: e.screenX - window.screenX,
+      relScreenY: e.screenY - window.screenY,
+      clientX: e.clientX,
+      clientY: e.clientY,
+      dpr: window.devicePixelRatio,
+    };
   };
   window.addEventListener('mousemove', calibrate, { passive: true, capture: true });
   window.addEventListener('mousedown', calibrate, { passive: true, capture: true });
@@ -113,15 +134,29 @@ const pendingMainMessages: MainWorldMessage[] = [];
 const sessionCache = new Map<string, MainWorldMessage>();
 
 function snapshotGeometry(): WindowGeometry {
-  // pointer.clientX/Y are stored as raw layout-viewport coords (see
-  // `calibrate` above); re-derive them into physical-viewport coords against
-  // the CURRENT visual viewport at snapshot time, since a pinch can change
-  // scale/offset between the mousemove sample and this poll tick.
-  // screenX/screenY are device coords, unaffected by pinch — left untouched.
+  // pointer.clientX/Y are stored as raw layout-viewport coords at the dpr in
+  // effect when the sample was taken (see `calibrate` above). Two independent
+  // transforms bring them up to date for the CURRENT poll tick:
+  //  1. zoom drift: a browser-zoom change (cmd +/-) since the sample was
+  //     taken scales devicePixelRatio proportionally, so rescale clientX/Y by
+  //     sampleDpr/currentDpr first — otherwise a stale sample gets multiplied
+  //     by the NEW zoom in normalizeToDip and lands wrong until the next
+  //     mousemove.
+  //  2. pinch zoom: re-derive against the CURRENT visual viewport, since a
+  //     pinch can change scale/offset between the mousemove sample and this
+  //     poll tick. Pinch never touches devicePixelRatio, so this is
+  //     orthogonal to step 1.
+  // relScreenX/Y are window-relative device-independent px, unaffected by
+  // either transform — left untouched.
   const visualPointer = pointer
     ? (() => {
-        const p = toVisualPoint(pointer.clientX, pointer.clientY, currentVisualViewport(window));
-        return { screenX: pointer.screenX, screenY: pointer.screenY, clientX: p.x, clientY: p.y };
+        const rescaled = rescalePointerClient(
+          { x: pointer.clientX, y: pointer.clientY },
+          pointer.dpr,
+          window.devicePixelRatio,
+        );
+        const p = toVisualPoint(rescaled.x, rescaled.y, currentVisualViewport(window));
+        return { relScreenX: pointer.relScreenX, relScreenY: pointer.relScreenY, clientX: p.x, clientY: p.y };
       })()
     : undefined;
   return {

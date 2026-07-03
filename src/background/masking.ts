@@ -125,9 +125,13 @@ export function normalizeToDip(
     height: r.height * zoom,
   }));
 
+  // relScreenX/Y are already window-relative (see the tracker's `calibrate`),
+  // so no further subtraction of geometry.screenX/Y is needed — doing so
+  // would make the offset drift whenever the window moves without the mouse
+  // moving, since the sample wouldn't reflect the window's new position.
   const { pointer } = update.geometry;
-  const viewportOffsetX = pointer ? pointer.screenX - update.geometry.screenX - pointer.clientX * zoom : undefined;
-  const viewportOffsetY = pointer ? pointer.screenY - update.geometry.screenY - pointer.clientY * zoom : undefined;
+  const viewportOffsetX = pointer ? pointer.relScreenX - pointer.clientX * zoom : undefined;
+  const viewportOffsetY = pointer ? pointer.relScreenY - pointer.clientY * zoom : undefined;
 
   const geometry: WindowGeometry = {
     ...update.geometry,
