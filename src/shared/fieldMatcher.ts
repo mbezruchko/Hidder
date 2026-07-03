@@ -18,7 +18,7 @@ export interface FieldAttrs {
 }
 
 export function isSensitiveField(attrs: FieldAttrs): boolean {
-  const type = (attrs.type ?? 'text').trim().toLowerCase();
+  const type = ((attrs.type ?? 'text').trim().toLowerCase()) || 'text';
   if (type === 'password' || type === 'email') return true;
 
   const tokens = (attrs.autocomplete ?? '').trim().toLowerCase().split(/\s+/);
