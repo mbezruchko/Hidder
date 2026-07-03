@@ -23,7 +23,9 @@ self.onmessage = (e: MessageEvent<PipeMessage | RectsMessage>) => {
     void msg.readable
       .pipeThrough(new TransformStream(maskTransformer(() => rects)))
       .pipeTo(msg.writable)
-      .catch(() => {});
+      .catch(() => {
+        self.postMessage({ kind: 'pipe-error' });
+      });
   }
 };
 
