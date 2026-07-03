@@ -57,6 +57,9 @@ export function createMaskingPipeline(
       // mid-stream pipeline failure inside the worker: nobody consumes frames
       // anymore. Stop the source so the page's generator track ends cleanly.
       worker.onerror = () => onError?.();
+      worker.onmessage = (e: MessageEvent) => {
+        if ((e.data as { kind?: string } | null)?.kind === 'pipe-error') onError?.();
+      };
       worker.postMessage(
         { kind: 'pipe', readable: processor.readable, writable: generator.writable },
         [processor.readable, generator.writable] as unknown as Transferable[],
