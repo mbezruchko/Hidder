@@ -68,6 +68,26 @@ export type PortFromBackground =
   | { kind: 'local-blur'; on: boolean }
   | IsolatedWorldMessage;
 
+// ---- masking decision diagnostics (background -> popup) ----
+
+export interface TrackerDebug {
+  tabId: number;
+  visible: boolean;
+  rectCount: number;
+  screen: string; // e.g. "1512x982" or "no-geometry"
+  outcome: string; // e.g. "masked:3" | "blur:aspect-mismatch" | "blur:rects-out-of-frame" | "blur:no-geometry" | "skipped:hidden" | "skipped:no-fields"
+}
+
+export interface DecisionDebug {
+  sessionId: string;
+  surface: DisplaySurface;
+  frame: string; // e.g. "1663x1080" — session.frameWidth x session.frameHeight
+  enabled: boolean;
+  maskRectCount: number;
+  blurTabIds: number[];
+  trackers: TrackerDebug[];
+}
+
 // ---- popup <-> background one-shot messages ----
 
 export interface StatusRequest {
@@ -77,4 +97,5 @@ export interface StatusRequest {
 export interface StatusResponse {
   sharing: boolean;
   maskedFieldCount: number;
+  debug: DecisionDebug[];
 }

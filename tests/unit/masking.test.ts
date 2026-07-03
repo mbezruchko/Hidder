@@ -44,7 +44,7 @@ function session(partial: Partial<SessionState>): SessionState {
 
 describe('decideMasking', () => {
   it('returns nothing when disabled', () => {
-    expect(decideMasking(session({}), [tracker({})], false)).toEqual({
+    expect(decideMasking(session({}), [tracker({})], false)).toMatchObject({
       maskRects: [],
       blurTabIds: [],
     });
@@ -72,7 +72,7 @@ describe('decideMasking', () => {
 
     it('masks nothing when the captured tab has no fields', () => {
       const d = decideMasking(session({}), [tracker({ rects: [] })], true);
-      expect(d).toEqual({ maskRects: [], blurTabIds: [] });
+      expect(d).toMatchObject({ maskRects: [], blurTabIds: [] });
     });
   });
 
@@ -148,7 +148,7 @@ describe('decideMasking', () => {
         [tracker({ visible: false })],
         true,
       );
-      expect(d).toEqual({ maskRects: [], blurTabIds: [] });
+      expect(d).toMatchObject({ maskRects: [], blurTabIds: [] });
     });
   });
 });
