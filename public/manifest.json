@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "description": "Hides email, login and password fields in browser screen sharing.",
   "permissions": ["storage"],
+  "incognito": "spanning",
   "background": { "service_worker": "background.js" },
   "content_scripts": [
     {
