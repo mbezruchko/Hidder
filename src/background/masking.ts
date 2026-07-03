@@ -1,11 +1,13 @@
 import type { DecisionDebug, DisplaySurface, Rect, TrackerDebug, WindowGeometry } from '../shared/messages';
 import {
   MASK_PADDING_CSS,
+  absoluteScreenRect,
   normalizeMonitorRect,
   normalizeTabRect,
   normalizeWindowRect,
   monitorMatchesFrame,
   padRect,
+  rectFullyInside,
   windowMatchesFrame,
 } from '../shared/geometry';
 
@@ -68,16 +70,57 @@ export function computeMotionPad(
   return Math.min(64, Math.round(delta * 2));
 }
 
-type MonitorMapResult = { rects: Rect[] } | { blurred: true; reason: 'aspect-mismatch' | 'rects-out-of-frame' };
+type MonitorMapResult =
+  | { rects: Rect[] }
+  | { blurred: true; reason: 'aspect-mismatch' | 'rects-out-of-frame' }
+  | { occluded: true };
+
+/** Non-focused trackers only: drop rects whose absolute screen position is
+ * fully covered by a focused (frontmost) tracker's window — those fields
+ * aren't visible in the stream at all, since the focused window is
+ * guaranteed to be on top. Partial overlaps are kept whole (fail-safe). */
+function dropOccludedRects(t: TrackerState, focusedBounds: Rect[]): Rect[] {
+  if (t.focused || focusedBounds.length === 0) return t.rects;
+  return t.rects.filter(
+    (r) => !focusedBounds.some((bounds) => rectFullyInside(absoluteScreenRect(r, t.geometry!), bounds)),
+  );
+}
 
 /** Shared per-tracker monitor-style mapping, used by the monitor branch and
  * the window-surface monitor fallback below. */
-function monitorRectsOrBlur(t: TrackerState, frameWidth: number, frameHeight: number): MonitorMapResult {
+function monitorRectsOrBlur(
+  t: TrackerState,
+  frameWidth: number,
+  frameHeight: number,
+  focusedBounds: Rect[],
+): MonitorMapResult {
   if (!monitorMatchesFrame(t.geometry!, frameWidth, frameHeight)) {
     return { blurred: true, reason: 'aspect-mismatch' };
   }
-  const rects = mapRects(t, normalizeMonitorRect);
+  const visibleRects = dropOccludedRects(t, focusedBounds);
+  if (visibleRects.length === 0) return { occluded: true };
+  const effective = visibleRects === t.rects ? t : { ...t, rects: visibleRects };
+  const rects = mapRects(effective, normalizeMonitorRect);
   return rects.length === 0 ? { blurred: true, reason: 'rects-out-of-frame' } : { rects };
+}
+
+/** Focused (frontmost) window bounds, in absolute screen CSS px. Used to drop
+ * masks for fields on a non-focused window that the focused window fully
+ * covers (see dropOccludedRects). Note: some browsers (e.g. Dia) under-report
+ * outerWidth/outerHeight, making this bounds region slightly smaller than the
+ * window's true screen footprint — that only makes edge fields on the
+ * occluded window slightly more likely to still be treated as visible (kept
+ * masked), never a leak (a mask incorrectly dropped for a field that's
+ * actually visible in the stream). */
+function focusedWindowBounds(trackers: TrackerState[]): Rect[] {
+  return trackers
+    .filter((t) => t.focused && t.visible && t.geometry)
+    .map((t) => ({
+      x: t.geometry!.screenX,
+      y: t.geometry!.screenY,
+      width: t.geometry!.outerWidth,
+      height: t.geometry!.outerHeight,
+    }));
 }
 
 function screenOf(t: TrackerState): string {
@@ -121,6 +164,11 @@ export function decideMasking(
   // blur (which protects the page's own pixels) is unaffected. Tab capture
   // ('browser' surface) never shows other apps, so it ignores focus entirely.
   const browserFocused = trackers.some((t) => t.focused);
+
+  // The focused tracker's window is guaranteed frontmost. Fields on a
+  // non-focused tracker whose absolute screen rect falls fully inside it
+  // aren't visible in the stream at all — see monitorRectsOrBlur.
+  const focusedBounds = focusedWindowBounds(trackers);
 
   const visibleWithFields = trackers.filter(
     (t) => t.visible && t.rects.length > 0 && t.geometry !== null,
@@ -211,8 +259,10 @@ export function decideMasking(
           outcomeByTabId.set(t.tabId, 'blur:no-aspect-match');
           continue;
         }
-        const result = monitorRectsOrBlur(t, session.frameWidth, session.frameHeight);
-        if ('blurred' in result) {
+        const result = monitorRectsOrBlur(t, session.frameWidth, session.frameHeight, focusedBounds);
+        if ('occluded' in result) {
+          outcomeByTabId.set(t.tabId, 'skipped:occluded-by-focused-window');
+        } else if ('blurred' in result) {
           blurTabIds.push(t.tabId);
           outcomeByTabId.set(t.tabId, 'blur:unmapped-rects');
         } else {
@@ -258,8 +308,10 @@ export function decideMasking(
       debugTrackers.push(trackerDebug(t, 'blur:no-geometry'));
       continue;
     }
-    const result = monitorRectsOrBlur(t, session.frameWidth, session.frameHeight);
-    if ('blurred' in result) {
+    const result = monitorRectsOrBlur(t, session.frameWidth, session.frameHeight, focusedBounds);
+    if ('occluded' in result) {
+      debugTrackers.push(trackerDebug(t, 'skipped:occluded-by-focused-window'));
+    } else if ('blurred' in result) {
       blurTabIds.push(t.tabId);
       debugTrackers.push(
         trackerDebug(t, result.reason === 'aspect-mismatch' ? 'blur:aspect-mismatch' : 'blur:rects-out-of-frame'),
