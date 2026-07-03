@@ -25,6 +25,8 @@ masks over the sensitive fields.
 - Shares initiated by **desktop apps** (Zoom/Teams native clients) are not
   detectable by a Chrome extension — nothing is masked there.
 - Cross-origin iframes with login forms fall back to local CSS blur.
+- Multi-monitor full-screen shares are best-effort: fields that cannot be
+  placed in the captured frame get local CSS blur.
 - Monitor shares where another application's window overlaps a sensitive field
   region: the mask is still painted (cosmetic over-masking, never a leak).
 - During a window share of a *non-browser* window, visible browser tabs with
