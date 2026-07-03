@@ -26,6 +26,7 @@ function tracker(partial: Partial<TrackerState>): TrackerState {
     visible: true,
     rects: [fieldRect],
     geometry,
+    focused: true,
     ...partial,
   };
 }
@@ -73,6 +74,12 @@ describe('decideMasking', () => {
     it('masks nothing when the captured tab has no fields', () => {
       const d = decideMasking(session({}), [tracker({ rects: [] })], true);
       expect(d).toMatchObject({ maskRects: [], blurTabIds: [] });
+    });
+
+    it('still masks when the captured tab is unfocused (tab capture unaffected)', () => {
+      const d = decideMasking(session({}), [tracker({ focused: false })], true);
+      expect(d.blurTabIds).toEqual([]);
+      expect(d.maskRects).toHaveLength(1);
     });
   });
 
@@ -167,6 +174,37 @@ describe('decideMasking', () => {
       expect(d.blurTabIds).toEqual([]);
       expect(d.maskRects).not.toHaveLength(0);
     });
+
+    it('drops the calibrated mapping when the browser is unfocused (no floating boxes over another app)', () => {
+      const diaLikeGeometry: WindowGeometry = {
+        screenX: 0,
+        screenY: 0,
+        outerWidth: 1600,
+        outerHeight: 935,
+        innerWidth: 1600,
+        innerHeight: 900,
+        screenWidth: 1920,
+        screenHeight: 1080,
+        viewportOffsetX: 0,
+        viewportOffsetY: 62,
+      };
+      const d = decideMasking(
+        session({ surface: 'window', frameWidth: 1600, frameHeight: 975 }),
+        [tracker({ tabId: 1, geometry: diaLikeGeometry, focused: false })],
+        true,
+      );
+      expect(d.maskRects).toEqual([]);
+    });
+
+    it('still falls back to local blur when ambiguous, even when unfocused', () => {
+      const d = decideMasking(
+        session({ surface: 'window', frameWidth: 1500, frameHeight: 900 }),
+        [tracker({ tabId: 1, focused: false }), tracker({ tabId: 2, focused: false })],
+        true,
+      );
+      expect(d.maskRects).toEqual([]);
+      expect(d.blurTabIds).toEqual([1, 2]);
+    });
   });
 
   describe('monitor surface', () => {
@@ -208,6 +246,30 @@ describe('decideMasking', () => {
         true,
       );
       expect(d).toMatchObject({ maskRects: [], blurTabIds: [] });
+    });
+
+    it('drops masks (not blur) when no browser tab is focused', () => {
+      const d = decideMasking(
+        session({ surface: 'monitor', frameWidth: 2000, frameHeight: 1000 }),
+        [tracker({ focused: false })],
+        true,
+      );
+      expect(d.maskRects).toEqual([]);
+      expect(d.blurTabIds).toEqual([]);
+      expect(d.debug.trackers[0]!.outcome).toBe('skipped:browser-unfocused');
+    });
+
+    it('keeps masking when another tracker keeps the browser focused', () => {
+      const d = decideMasking(
+        session({ surface: 'monitor', frameWidth: 2000, frameHeight: 1000 }),
+        [
+          tracker({ tabId: 1, focused: false }),
+          tracker({ tabId: 2, rects: [], focused: true }),
+        ],
+        true,
+      );
+      expect(d.blurTabIds).toEqual([]);
+      expect(d.maskRects).toHaveLength(1);
     });
   });
 });
