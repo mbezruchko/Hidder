@@ -6,6 +6,7 @@ import {
   type Rect,
   type StatusRequest,
   type StatusResponse,
+  type TogglePanelCommand,
   type WindowGeometry,
 } from '../shared/messages';
 import { computeMotionExtension, decideMasking, normalizeToDip, type SessionState, type TrackerState } from './masking';
@@ -232,6 +233,23 @@ chrome.runtime.onMessage.addListener(
   },
 );
 
+// The toolbar icon has no default_popup, so clicking it fires here. Toggle the
+// in-page control panel overlay in the clicked tab.
+chrome.action.onClicked.addListener((tab) => {
+  const tabId = tab.id;
+  if (tabId === undefined) return;
+  const toggle = { kind: 'toggle-panel' } satisfies TogglePanelCommand;
+  void chrome.tabs.sendMessage(tabId, toggle).catch(async () => {
+    // No panel in this tab yet (opened before install/reload). Inject it, then toggle.
+    try {
+      await chrome.scripting.executeScript({ target: { tabId }, files: ['panel.js'] });
+      await chrome.tabs.sendMessage(tabId, toggle);
+    } catch {
+      // Restricted page (chrome://, web store, PDF viewer) — can't inject.
+    }
+  });
+});
+
 // Content scripts only run in pages loaded after install/update — already-open
 // tabs are otherwise unprotected until manually reloaded. Inject into them here.
 chrome.runtime.onInstalled.addListener(() => {
@@ -253,6 +271,11 @@ async function injectIntoExistingTabs(): Promise<void> {
           target: { tabId: t.id!, allFrames: true },
           files: ['interceptor.js'],
           world: 'MAIN',
+          injectImmediately: true,
+        }),
+        chrome.scripting.executeScript({
+          target: { tabId: t.id! },
+          files: ['panel.js'],
           injectImmediately: true,
         }),
       ]),

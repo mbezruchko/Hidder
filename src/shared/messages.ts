@@ -120,3 +120,11 @@ export interface StatusResponse {
   maskedFieldCount: number;
   debug: DecisionDebug[];
 }
+
+// ---- background -> panel content script (toolbar action click) ----
+
+/** Sent to the active tab when the toolbar icon is clicked, toggling the
+ *  in-page control panel overlay. */
+export interface TogglePanelCommand {
+  kind: 'toggle-panel';
+}
