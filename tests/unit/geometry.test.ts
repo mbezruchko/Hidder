@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import type { Rect, WindowGeometry } from '../../src/shared/messages';
 import {
   padRect,
+  padRectDirectional,
   clampNormalized,
   normalizeTabRect,
   normalizeWindowRect,
@@ -37,6 +38,23 @@ function close(actual: Rect | null, expected: Rect) {
 describe('padRect', () => {
   it('expands symmetrically', () => {
     expect(padRect(rect, 4)).toEqual({ x: 96, y: 46, width: 208, height: 38 });
+  });
+});
+
+describe('padRectDirectional', () => {
+  it('adds base padding plus independent per-edge motion extension', () => {
+    const m = { left: 5, right: 10, top: 0, bottom: 20 };
+    expect(padRectDirectional(rect, 4, m)).toEqual({
+      x: rect.x - 9, // base 4 + left 5
+      y: rect.y - 4, // base 4 + top 0
+      width: rect.width + 9 + 14, // (4+5) + (4+10)
+      height: rect.height + 4 + 24, // (4+0) + (4+20)
+    });
+  });
+
+  it('matches symmetric padRect when the motion extension is all zero', () => {
+    const zero = { left: 0, right: 0, top: 0, bottom: 0 };
+    expect(padRectDirectional(rect, 4, zero)).toEqual(padRect(rect, 4));
   });
 });
 

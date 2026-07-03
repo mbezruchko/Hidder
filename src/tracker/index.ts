@@ -63,16 +63,22 @@ let pollTimer: number | undefined;
 // the 100ms setInterval below remains the backstop for tab-capture shares.
 let rafHandle: number | undefined;
 let lastSent = '';
-// Pointer-event calibration of the viewport origin relative to the window
-// origin (see snapshotGeometry / chromeOffsets in shared/geometry.ts).
-// Registered unconditionally at script start — cheap, and calibration data
-// must already exist before a share/track session begins.
-let viewportOffsetX: number | undefined;
-let viewportOffsetY: number | undefined;
+// Raw pointer sample for viewport-origin calibration (see normalizeToDip in
+// background/masking.ts, and chromeOffsets in shared/geometry.ts, which
+// consume the viewportOffsetX/Y the background derives from it). Registered
+// unconditionally at script start — cheap, and a sample must already exist
+// before a share/track session begins.
+//
+// This used to compute the offset directly here (screenX - clientX -
+// window.screenX), but that mixes units at page zoom != 100%: clientX is CSS
+// px at the page's zoom level, while screenX/window.screenX are device-
+// independent px. The tracker has no way to read the page's zoom factor
+// (only the background can, via chrome.tabs.getZoom), so it now forwards the
+// raw sample and leaves the zoom-aware subtraction to the background.
+let pointer: { screenX: number; screenY: number; clientX: number; clientY: number } | undefined;
 if (topFrame) {
   const calibrate = (e: MouseEvent): void => {
-    viewportOffsetX = e.screenX - e.clientX - window.screenX;
-    viewportOffsetY = e.screenY - e.clientY - window.screenY;
+    pointer = { screenX: e.screenX, screenY: e.screenY, clientX: e.clientX, clientY: e.clientY };
   };
   window.addEventListener('mousemove', calibrate, { passive: true, capture: true });
   window.addEventListener('mousedown', calibrate, { passive: true, capture: true });
@@ -103,8 +109,9 @@ function snapshotGeometry(): WindowGeometry {
     innerHeight: window.innerHeight,
     screenWidth: window.screen.width,
     screenHeight: window.screen.height,
-    viewportOffsetX,
-    viewportOffsetY,
+    pointer,
+    // viewportOffsetX/Y are left undefined here — the background fills them
+    // in after resolving this tab's zoom (see normalizeToDip).
   };
 }
 

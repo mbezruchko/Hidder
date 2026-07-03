@@ -6,10 +6,21 @@ import {
   normalizeTabRect,
   normalizeWindowRect,
   monitorMatchesFrame,
-  padRect,
+  padRectDirectional,
   rectFullyInside,
   windowMatchesFrame,
 } from '../shared/geometry';
+
+/** Extra mask padding (CSS px), independent per edge, covering displacement
+ * since the previous update. See computeMotionExtension. */
+export interface MotionExtension {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+const ZERO_MOTION: MotionExtension = { left: 0, right: 0, top: 0, bottom: 0 };
 
 export interface TrackerState {
   tabId: number;
@@ -18,8 +29,8 @@ export interface TrackerState {
   rects: Rect[];
   geometry: WindowGeometry | null;
   focused: boolean;
-  /** Extra mask padding (CSS px) covering displacement since the previous update. */
-  motionPad: number;
+  /** Directional mask padding (CSS px) covering displacement since the previous update. */
+  motion: MotionExtension;
 }
 
 export interface SessionState {
@@ -41,33 +52,92 @@ type Normalizer = (r: Rect, g: WindowGeometry) => Rect | null;
 function mapRects(t: TrackerState, normalize: Normalizer): Rect[] {
   if (!t.geometry) return [];
   return t.rects
-    .map((r) => normalize(padRect(r, MASK_PADDING_CSS + t.motionPad), t.geometry!))
+    .map((r) => normalize(padRectDirectional(r, MASK_PADDING_CSS, t.motion), t.geometry!))
     .filter((r): r is Rect => r !== null);
 }
 
-/** Extra mask padding (CSS px) covering displacement since the previous update. */
-export function computeMotionPad(
+/** Directional mask extension (CSS px) covering displacement since the
+ * previous update — replaces the old symmetric motionPad, which (capped at
+ * 64px total) can't keep up with fast flick scrolls (100-300px/frame; a
+ * round trip through the tracker/background poll loop is ~2-4 frames, so the
+ * mask can trail the content by hundreds of px). Instead of padding
+ * symmetrically, extend asymmetrically: generously in the direction of
+ * motion (the "leading" edge, where the mask needs to already cover content
+ * that hasn't been reported yet) and modestly opposite it (the "trailing"
+ * edge, which only needs to cover overshoot/oscillation).
+ *
+ * Per axis, the total delta combines two independent sources of motion that
+ * both shift a field's on-screen position between updates: the field's own
+ * rect moving within the viewport (scrolling) and the window itself moving
+ * on screen (dragging). */
+export function computeMotionExtension(
   prev: { rects: Rect[]; geometry: WindowGeometry | null } | null,
   next: { rects: Rect[]; geometry: WindowGeometry },
-): number {
-  if (!prev || !prev.geometry) return 0;
+): MotionExtension {
+  if (!prev || !prev.geometry) return ZERO_MOTION;
 
   // Rects are only comparable index-by-index; a count change (field
   // appeared/disappeared) means we can't attribute displacement per-rect, so
-  // fall back to a conservative fixed pad rather than guessing.
-  if (prev.rects.length !== next.rects.length) return 32;
+  // fall back to a conservative fixed extension on every edge rather than
+  // guessing a direction.
+  if (prev.rects.length !== next.rects.length) return { left: 32, right: 32, top: 32, bottom: 32 };
 
-  let delta = Math.max(
-    Math.abs(next.geometry.screenX - prev.geometry.screenX),
-    Math.abs(next.geometry.screenY - prev.geometry.screenY),
-  );
-  for (let i = 0; i < next.rects.length; i++) {
-    const a = prev.rects[i]!;
-    const b = next.rects[i]!;
-    delta = Math.max(delta, Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+  let dx = next.geometry.screenX - prev.geometry.screenX;
+  let dy = next.geometry.screenY - prev.geometry.screenY;
+  if (next.rects.length > 0) {
+    dx += next.rects[0]!.x - prev.rects[0]!.x;
+    dy += next.rects[0]!.y - prev.rects[0]!.y;
   }
 
-  return Math.min(64, Math.round(delta * 2));
+  const leading = (d: number): number => Math.min(300, 3 * Math.abs(d));
+  const trailing = (d: number): number => Math.min(64, Math.abs(d));
+
+  return {
+    left: dx < 0 ? leading(dx) : trailing(dx),
+    right: dx > 0 ? leading(dx) : trailing(dx),
+    // dy<0 means the field moved up (e.g. scrolling down moves content up) →
+    // the mask must extend upward (top) to stay ahead of it.
+    top: dy < 0 ? leading(dy) : trailing(dy),
+    bottom: dy > 0 ? leading(dy) : trailing(dy),
+  };
+}
+
+/** Rescale a fields-update from a tab's zoomed CSS px into device-independent
+ * px (DIP), so it's comparable with window/screen geometry (which browsers
+ * always report in DIP regardless of page zoom). Without this, browser zoom
+ * != 100% mismatches rects (in zoomed CSS px) against window/monitor
+ * mapping (in DIP), throwing off every downstream normalize*Rect call.
+ *
+ * Content scripts can't read page zoom themselves — only the background can,
+ * via chrome.tabs.getZoom — so this lives here rather than in the tracker.
+ *
+ * Pinch zoom (visualViewport.scale) is a separate, orthogonal mechanism and
+ * is intentionally out of scope here; only browser/page zoom (chrome.tabs
+ * zoom) is normalized. */
+export function normalizeToDip(
+  update: { rects: Rect[]; geometry: WindowGeometry },
+  zoom: number,
+): { rects: Rect[]; geometry: WindowGeometry } {
+  const rects = update.rects.map((r) => ({
+    x: r.x * zoom,
+    y: r.y * zoom,
+    width: r.width * zoom,
+    height: r.height * zoom,
+  }));
+
+  const { pointer } = update.geometry;
+  const viewportOffsetX = pointer ? pointer.screenX - update.geometry.screenX - pointer.clientX * zoom : undefined;
+  const viewportOffsetY = pointer ? pointer.screenY - update.geometry.screenY - pointer.clientY * zoom : undefined;
+
+  const geometry: WindowGeometry = {
+    ...update.geometry,
+    innerWidth: update.geometry.innerWidth * zoom,
+    innerHeight: update.geometry.innerHeight * zoom,
+    viewportOffsetX,
+    viewportOffsetY,
+  };
+
+  return { rects, geometry };
 }
 
 type MonitorMapResult =

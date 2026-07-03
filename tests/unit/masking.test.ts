@@ -1,11 +1,16 @@
 import { describe, it, expect } from 'vitest';
 import type { Rect, WindowGeometry } from '../../src/shared/messages';
 import {
-  computeMotionPad,
+  computeMotionExtension,
   decideMasking,
+  normalizeToDip,
+  type MotionExtension,
   type SessionState,
   type TrackerState,
 } from '../../src/background/masking';
+import { normalizeTabRect } from '../../src/shared/geometry';
+
+const zeroMotion: MotionExtension = { left: 0, right: 0, top: 0, bottom: 0 };
 
 const geometry: WindowGeometry = {
   screenX: 0,
@@ -28,7 +33,7 @@ function tracker(partial: Partial<TrackerState>): TrackerState {
     rects: [fieldRect],
     geometry,
     focused: true,
-    motionPad: 0,
+    motion: zeroMotion,
     ...partial,
   };
 }
@@ -323,17 +328,18 @@ describe('decideMasking', () => {
       expect(d.maskRects).toHaveLength(1);
     });
 
-    it('inflates mask padding by motionPad on top of the base 4px padding', () => {
-      // screen 2000x1000 aspect 2:1, frame 2000x1000; motionPad 30 → total pad 34
+    it('applies directional motion extension independently per edge on top of the base 4px padding', () => {
+      // screen 2000x1000 aspect 2:1, frame 2000x1000; top extension 50 → total top pad 54,
+      // left/right/bottom stay at the base 4px.
       const d = decideMasking(
         session({ surface: 'monitor', frameWidth: 2000, frameHeight: 1000 }),
-        [tracker({ motionPad: 30 })],
+        [tracker({ motion: { left: 0, right: 0, top: 50, bottom: 0 } })],
         true,
       );
       expect(d.maskRects).toHaveLength(1);
-      // side=0, top=100 (chrome offsets); x=(100-34)/2000, y=(100+100-34)/1000
-      expect(d.maskRects[0]!.x).toBeCloseTo((100 - 34) / 2000, 5);
-      expect(d.maskRects[0]!.y).toBeCloseTo((100 + 100 - 34) / 1000, 5);
+      // side=0, top=100 (chrome offsets); x=(100-4)/2000 (unaffected), y=(100+100-54)/1000
+      expect(d.maskRects[0]!.x).toBeCloseTo((100 - 4) / 2000, 5);
+      expect(d.maskRects[0]!.y).toBeCloseTo((100 + 100 - 54) / 1000, 5);
     });
 
     describe('occlusion by the focused window', () => {
@@ -475,53 +481,108 @@ describe('decideMasking', () => {
   });
 });
 
-describe('computeMotionPad', () => {
-  it('returns 0 when there is no previous state', () => {
-    expect(computeMotionPad(null, { rects: [fieldRect], geometry })).toBe(0);
+describe('computeMotionExtension', () => {
+  it('returns all zeros when there is no previous state', () => {
+    expect(computeMotionExtension(null, { rects: [fieldRect], geometry })).toEqual(zeroMotion);
   });
 
-  it('returns 0 when nothing moved', () => {
+  it('returns all zeros when the previous state has no geometry yet', () => {
     expect(
-      computeMotionPad({ rects: [fieldRect], geometry }, { rects: [fieldRect], geometry }),
-    ).toBe(0);
+      computeMotionExtension({ rects: [fieldRect], geometry: null }, { rects: [fieldRect], geometry }),
+    ).toEqual(zeroMotion);
   });
 
-  it('doubles a screenX displacement', () => {
+  it('returns all zeros when nothing moved', () => {
+    expect(
+      computeMotionExtension({ rects: [fieldRect], geometry }, { rects: [fieldRect], geometry }),
+    ).toEqual(zeroMotion);
+  });
+
+  it('on a fast upward scroll (field moving up), extends the top (leading) edge up to 300 and the bottom (trailing) edge up to 64', () => {
+    // flick scroll: rect.y moves up by 150px in one frame (round-trip ~2-4 frames at 100-300px/frame)
+    const nextRect: Rect = { ...fieldRect, y: fieldRect.y - 150 };
+    const m = computeMotionExtension({ rects: [fieldRect], geometry }, { rects: [nextRect], geometry });
+    expect(m.top).toBe(300); // min(300, 3*150) = 300
+    expect(m.bottom).toBe(64); // min(64, 150) = 64
+    expect(m.left).toBe(0);
+    expect(m.right).toBe(0);
+  });
+
+  it('extends the right (leading) edge when the window moves right, left (trailing) edge stays small', () => {
     const next: WindowGeometry = { ...geometry, screenX: geometry.screenX + 20 };
-    expect(
-      computeMotionPad({ rects: [fieldRect], geometry }, { rects: [fieldRect], geometry: next }),
-    ).toBe(40);
+    const m = computeMotionExtension({ rects: [fieldRect], geometry }, { rects: [fieldRect], geometry: next });
+    expect(m.right).toBe(60); // min(300, 3*20)
+    expect(m.left).toBe(20); // min(64, 20)
+    expect(m.top).toBe(0);
+    expect(m.bottom).toBe(0);
   });
 
-  it('doubles a screenY displacement', () => {
-    const next: WindowGeometry = { ...geometry, screenY: geometry.screenY + 20 };
-    expect(
-      computeMotionPad({ rects: [fieldRect], geometry }, { rects: [fieldRect], geometry: next }),
-    ).toBe(40);
-  });
-
-  it('uses the larger of screen delta and rect corner delta', () => {
-    // rect x delta 10, screen delta 3 → max is 10 → doubled to 20
-    const next: WindowGeometry = { ...geometry, screenX: geometry.screenX + 3 };
+  it('combines rect motion (scroll) and window motion (drag) on the same axis', () => {
+    // rect moves +10, window moves +5 -> total dx = 15
     const nextRect: Rect = { ...fieldRect, x: fieldRect.x + 10 };
-    expect(
-      computeMotionPad({ rects: [fieldRect], geometry }, { rects: [nextRect], geometry: next }),
-    ).toBe(20);
+    const next: WindowGeometry = { ...geometry, screenX: geometry.screenX + 5 };
+    const m = computeMotionExtension({ rects: [fieldRect], geometry }, { rects: [nextRect], geometry: next });
+    expect(m.right).toBe(45); // min(300, 3*15)
+    expect(m.left).toBe(15); // min(64, 15)
   });
 
-  it('caps the result at 64', () => {
-    const next: WindowGeometry = { ...geometry, screenX: geometry.screenX + 100 };
-    expect(
-      computeMotionPad({ rects: [fieldRect], geometry }, { rects: [fieldRect], geometry: next }),
-    ).toBe(64);
+  it('caps the leading edge at 300 for very fast motion', () => {
+    const nextRect: Rect = { ...fieldRect, x: fieldRect.x + 300 };
+    const m = computeMotionExtension({ rects: [fieldRect], geometry }, { rects: [nextRect], geometry });
+    expect(m.right).toBe(300);
+    expect(m.left).toBe(64); // trailing edge caps independently at 64
   });
 
-  it('falls back to a conservative 32 when rect counts mismatch', () => {
+  it('falls back to 32 on all four edges when rect counts mismatch', () => {
     expect(
-      computeMotionPad(
-        { rects: [fieldRect], geometry },
-        { rects: [fieldRect, fieldRect], geometry },
-      ),
-    ).toBe(32);
+      computeMotionExtension({ rects: [fieldRect], geometry }, { rects: [fieldRect, fieldRect], geometry }),
+    ).toEqual({ left: 32, right: 32, top: 32, bottom: 32 });
+  });
+});
+
+describe('normalizeToDip', () => {
+  const withPointer: WindowGeometry = {
+    ...geometry,
+    pointer: { screenX: 150, screenY: 250, clientX: 40, clientY: 60 },
+  };
+  const update = { rects: [fieldRect], geometry: withPointer };
+
+  it('is an identity at zoom 1, including the pointer-derived offset', () => {
+    const result = normalizeToDip(update, 1);
+    expect(result.rects).toEqual(update.rects);
+    expect(result.geometry.innerWidth).toBe(withPointer.innerWidth);
+    expect(result.geometry.innerHeight).toBe(withPointer.innerHeight);
+    // offset = screenX_ptr - screenX - clientX*zoom = 150 - 0 - 40*1 = 110
+    expect(result.geometry.viewportOffsetX).toBeCloseTo(110, 5);
+    expect(result.geometry.viewportOffsetY).toBeCloseTo(190, 5); // 250 - 0 - 60
+  });
+
+  it('scales rects and inner dims by zoom 1.5, and derives the offset with the same scale factor', () => {
+    const result = normalizeToDip(update, 1.5);
+    expect(result.rects[0]).toEqual({ x: 150, y: 150, width: 300, height: 60 });
+    expect(result.geometry.innerWidth).toBe(1500);
+    expect(result.geometry.innerHeight).toBe(750);
+    // offset = screenX_ptr - screenX - clientX*1.5 = 150 - 0 - 60 = 90
+    expect(result.geometry.viewportOffsetX).toBeCloseTo(90, 5);
+    expect(result.geometry.viewportOffsetY).toBeCloseTo(160, 5); // 250 - 0 - 90
+  });
+
+  it('leaves offsets undefined when no pointer sample exists yet (legacy outer-dims fallback)', () => {
+    const result = normalizeToDip({ rects: [fieldRect], geometry }, 1.5);
+    expect(result.geometry.viewportOffsetX).toBeUndefined();
+    expect(result.geometry.viewportOffsetY).toBeUndefined();
+  });
+
+  it('keeps the tab-share mapping invariant across zoom levels (rects and innerWidth scale together)', () => {
+    const at1 = normalizeToDip(update, 1);
+    const at1_5 = normalizeToDip(update, 1.5);
+    const mapped1 = normalizeTabRect(at1.rects[0]!, at1.geometry);
+    const mapped1_5 = normalizeTabRect(at1_5.rects[0]!, at1_5.geometry);
+    expect(mapped1).not.toBeNull();
+    expect(mapped1_5).not.toBeNull();
+    expect(mapped1_5!.x).toBeCloseTo(mapped1!.x, 5);
+    expect(mapped1_5!.y).toBeCloseTo(mapped1!.y, 5);
+    expect(mapped1_5!.width).toBeCloseTo(mapped1!.width, 5);
+    expect(mapped1_5!.height).toBeCloseTo(mapped1!.height, 5);
   });
 });
