@@ -169,6 +169,72 @@ test('masks fields correctly after the tab is page-zoomed (DIP normalization)', 
   await form.close();
 });
 
+test('masks fields correctly during pinch zoom (visual viewport)', async () => {
+  const form = await context.newPage();
+  await form.goto(`${baseUrl}/form.html`);
+
+  const caller = await context.newPage();
+  await caller.goto(`${baseUrl}/caller.html`);
+  await caller.click('#start');
+  await caller.waitForFunction(() => (window as never as { __frames?: number }).__frames! > 5);
+
+  // Centers computed in visual-viewport space: pinch scales/pans content
+  // on screen (and in the captured frame) without touching layout (innerWidth/
+  // innerHeight, getBoundingClientRect stay in layout CSS px) — see
+  // src/tracker/viewportTransform.ts.
+  const centers = () =>
+    form.evaluate(() => {
+      const vv = window.visualViewport;
+      const scale = vv ? vv.scale : 1;
+      const offsetLeft = vv ? vv.offsetLeft : 0;
+      const offsetTop = vv ? vv.offsetTop : 0;
+      const center = (id: string) => {
+        const r = document.getElementById(id)!.getBoundingClientRect();
+        const vx = (r.x - offsetLeft) * scale + (r.width * scale) / 2;
+        const vy = (r.y - offsetTop) * scale + (r.height * scale) / 2;
+        return { nx: vx / window.innerWidth, ny: vy / window.innerHeight };
+      };
+      return { email: center('email'), password: center('password'), plain: center('plain') };
+    });
+
+  const points = await centers();
+  await expect
+    .poll(async () => approx(await pixelAt(caller, points.email.nx, points.email.ny), MASK_RGB), {
+      timeout: 10_000,
+    })
+    .toBe(true);
+
+  const cdp = await context.newCDPSession(form);
+  try {
+    await cdp.send('Input.synthesizePinchGesture', { x: 200, y: 200, scaleFactor: 2 });
+
+    await expect
+      .poll(async () => form.evaluate(() => window.visualViewport?.scale ?? 1), { timeout: 10_000 })
+      .toBeGreaterThan(1.3);
+
+    const zoomedPoints = await centers();
+
+    await expect
+      .poll(
+        async () => approx(await pixelAt(caller, zoomedPoints.email.nx, zoomedPoints.email.ny), MASK_RGB),
+        { timeout: 10_000 },
+      )
+      .toBe(true);
+    expect(
+      approx(await pixelAt(caller, zoomedPoints.password.nx, zoomedPoints.password.ny), MASK_RGB),
+    ).toBe(true);
+    // negative control: the plain comment field stays unmasked (white background)
+    expect(approx(await pixelAt(caller, zoomedPoints.plain.nx, zoomedPoints.plain.ny), WHITE)).toBe(true);
+    // far corner untouched
+    expect(approx(await pixelAt(caller, 0.95, 0.95), WHITE)).toBe(true);
+  } finally {
+    await cdp.detach().catch(() => {});
+  }
+
+  await caller.close();
+  await form.close();
+});
+
 test('masks fields when page CSP blocks blob workers (main-thread fallback)', async () => {
   const form = await context.newPage();
   await form.goto(`${baseUrl}/form.html`);

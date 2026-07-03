@@ -10,6 +10,7 @@ import {
 } from '../shared/messages';
 import { collectFieldRects } from './scanner';
 import { applyLocalBlur, removeLocalBlur } from './localBlur';
+import { currentVisualViewport, toVisualPoint, toVisualRect } from './viewportTransform';
 
 // Guard against double-activation in this frame: injectIntoExistingTabs (background)
 // can inject this script into a page that already has a live tracker from before an
@@ -93,6 +94,18 @@ if (topFrame) {
   window.addEventListener('focus', onFocusChange);
   window.addEventListener('blur', onFocusChange);
 }
+// Pinch zoom changes visualViewport scale/offset with no other JS event —
+// react immediately instead of waiting for the next rAF/poll tick, so a mask
+// doesn't visibly lag behind while the pinch gesture is still in progress.
+// rAF sampling (see rafLoop) covers most of this already; these listeners
+// just make the propagation deterministic instead of relying on frame timing.
+if (topFrame) {
+  const onVisualViewportChange = (): void => {
+    if (tracking) poll();
+  };
+  window.visualViewport?.addEventListener('resize', onVisualViewportChange);
+  window.visualViewport?.addEventListener('scroll', onVisualViewportChange);
+}
 const pendingMainMessages: MainWorldMessage[] = [];
 // Cache of live 'session-started' payloads, keyed by sessionId. The capturing
 // tab's bridge sees every session-lifecycle message, so it can re-announce
@@ -100,6 +113,17 @@ const pendingMainMessages: MainWorldMessage[] = [];
 const sessionCache = new Map<string, MainWorldMessage>();
 
 function snapshotGeometry(): WindowGeometry {
+  // pointer.clientX/Y are stored as raw layout-viewport coords (see
+  // `calibrate` above); re-derive them into physical-viewport coords against
+  // the CURRENT visual viewport at snapshot time, since a pinch can change
+  // scale/offset between the mousemove sample and this poll tick.
+  // screenX/screenY are device coords, unaffected by pinch — left untouched.
+  const visualPointer = pointer
+    ? (() => {
+        const p = toVisualPoint(pointer.clientX, pointer.clientY, currentVisualViewport(window));
+        return { screenX: pointer.screenX, screenY: pointer.screenY, clientX: p.x, clientY: p.y };
+      })()
+    : undefined;
   return {
     screenX: window.screenX,
     screenY: window.screenY,
@@ -109,7 +133,7 @@ function snapshotGeometry(): WindowGeometry {
     innerHeight: window.innerHeight,
     screenWidth: window.screen.width,
     screenHeight: window.screen.height,
-    pointer,
+    pointer: visualPointer,
     // viewportOffsetX/Y are left undefined here — the background fills them
     // in after resolving this tab's zoom (see normalizeToDip).
   };
@@ -127,9 +151,14 @@ function poll(): void {
   // self-protection: keep fields blurred even if the page resets inline styles
   if (localBlurOn) applyLocalBlur(document);
   if (!topFrame) return;
+  // collectFieldRects stays in layout-viewport space (iframe offset
+  // composition happens there); pinch zoom (visualViewport scale/pan) only
+  // affects what's actually on screen, so map to the physical viewport here,
+  // at the send boundary, rather than inside the scanner.
+  const vv = currentVisualViewport(window);
   const update = {
     kind: 'fields-update' as const,
-    rects: collectFieldRects(document),
+    rects: collectFieldRects(document).map((r) => toVisualRect(r, vv)),
     geometry: snapshotGeometry(),
     visible: document.visibilityState === 'visible',
     focused: document.hasFocus(),
