@@ -32,6 +32,10 @@ masks over the sensitive fields.
 - During a window share of a *non-browser* window, visible browser tabs with
   sensitive fields get local CSS blur even though they are not captured
   (the extension cannot tell which window is being shared).
+- Masking assumes the capturing site is not actively malicious: a hostile
+  page that you grant capture to runs in the same context as the interceptor
+  and can circumvent masking. The protection targets honest conferencing
+  services and accidental exposure, not adversarial capture.
 
 ## Development
 
