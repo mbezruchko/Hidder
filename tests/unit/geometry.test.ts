@@ -68,8 +68,10 @@ describe('normalizeTabRect', () => {
 });
 
 describe('normalizeWindowRect', () => {
-  it('offsets by browser chrome and scales by the outer window', () => {
-    close(normalizeWindowRect(rect, geometry), {
+  it('offsets by browser chrome and scales by the outer window (legacy, no calibration)', () => {
+    // frame dims match the outer aspect (1000/600) so this exercises the legacy path;
+    // the legacy branch doesn't use frameWidth/frameHeight for the mapping itself.
+    close(normalizeWindowRect(rect, geometry, 1000, 600), {
       x: (100 + 10) / 1000, y: (50 + 100) / 600, width: 200 / 1000, height: 30 / 600,
     });
   });
@@ -117,14 +119,9 @@ describe('pointer-calibrated chrome offsets', () => {
     });
   });
 
-  it('normalizeWindowRect uses calibrated offsets over the legacy heuristic', () => {
-    close(normalizeWindowRect(r, calibrated), {
-      x: 100 / 2580,
-      y: 162 / 1440,
-      width: 200 / 2580,
-      height: 30 / 1440,
-    });
-  });
+  // normalizeWindowRect's calibrated behavior now depends on frame aspect (see
+  // 'calibrated window matching (estimated dims)' below) rather than outerWidth/
+  // outerHeight, so it's covered there instead of here.
 });
 
 describe('frame matching', () => {
@@ -137,5 +134,52 @@ describe('frame matching', () => {
     // screen 2000x1000 → aspect 2:1
     expect(monitorMatchesFrame(geometry, 1000, 500)).toBe(true);
     expect(monitorMatchesFrame(geometry, 1000, 600)).toBe(false);
+  });
+});
+
+describe('calibrated window matching (estimated dims)', () => {
+  // Dia misreports outerWidth/outerHeight (its window chrome isn't reflected
+  // in them), so the legacy outer-aspect check fails and window share falls
+  // back to local blur. With pointer calibration (viewportOffsetX/Y, exact),
+  // we instead estimate the true window dims from the frame aspect (ground
+  // truth for the captured window) and stop trusting outer dims.
+  const diaLike: WindowGeometry = {
+    screenX: 0,
+    screenY: 0,
+    outerWidth: 1600,
+    outerHeight: 935, // lying: doesn't reflect Dia's real chrome
+    innerWidth: 1600,
+    innerHeight: 900,
+    screenWidth: 1920,
+    screenHeight: 1080,
+    viewportOffsetX: 0,
+    viewportOffsetY: 62,
+  };
+  const r: Rect = { x: 100, y: 100, width: 200, height: 30 };
+
+  it('matches the true window frame via estimated dims (legacy aspect check would reject)', () => {
+    // legacy: outer aspect 1600/935 = 1.711 vs frame aspect 1600/975 = 1.641 → >2% → would be false (RED pre-fix)
+    // calibrated: estWidth 1600, estHeight 975, impliedBottomChrome 975-900-62=13 → within [-8,120] → true
+    expect(windowMatchesFrame(diaLike, 1600, 975)).toBe(true);
+  });
+
+  it('rejects a frame whose aspect implies too much bottom chrome', () => {
+    // estHeight = 1600/(1200/900) = 1200 → impliedBottomChrome = 1200-900-62 = 238 > 120
+    expect(windowMatchesFrame(diaLike, 1200, 900)).toBe(false);
+  });
+
+  it('rejects a frame whose aspect implies negative bottom chrome', () => {
+    // estHeight = 1600/(1600/900) = 900 → impliedBottomChrome = 900-900-62 = -62 < -8
+    expect(windowMatchesFrame(diaLike, 1600, 900)).toBe(false);
+  });
+
+  it('normalizeWindowRect maps via estimated dims, not outer dims', () => {
+    // estWidth 1600, estHeight 975
+    close(normalizeWindowRect(r, diaLike, 1600, 975), {
+      x: 100 / 1600,
+      y: (62 + 100) / 975,
+      width: 200 / 1600,
+      height: 30 / 975,
+    });
   });
 });

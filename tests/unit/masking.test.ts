@@ -142,6 +142,31 @@ describe('decideMasking', () => {
       expect(d.maskRects).toEqual([]);
       expect(d.blurTabIds).toEqual([1]);
     });
+
+    it('masks via calibrated estimated dims when outer dims are misreported (Dia)', () => {
+      // Dia: outerHeight 935 lies about chrome; legacy outer-aspect check (1600/935=1.711)
+      // vs frame aspect (1600/975=1.641) differs by >2% → would fail-safe blur (RED pre-fix).
+      // With calibration, estWidth=1600, estHeight=975, impliedBottomChrome=13 → matches.
+      const diaLikeGeometry: WindowGeometry = {
+        screenX: 0,
+        screenY: 0,
+        outerWidth: 1600,
+        outerHeight: 935,
+        innerWidth: 1600,
+        innerHeight: 900,
+        screenWidth: 1920,
+        screenHeight: 1080,
+        viewportOffsetX: 0,
+        viewportOffsetY: 62,
+      };
+      const d = decideMasking(
+        session({ surface: 'window', frameWidth: 1600, frameHeight: 975 }),
+        [tracker({ tabId: 1, geometry: diaLikeGeometry })],
+        true,
+      );
+      expect(d.blurTabIds).toEqual([]);
+      expect(d.maskRects).not.toHaveLength(0);
+    });
   });
 
   describe('monitor surface', () => {
