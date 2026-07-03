@@ -104,6 +104,14 @@ if (topFrame) {
   };
   window.addEventListener('mousemove', calibrate, { passive: true, capture: true });
   window.addEventListener('mousedown', calibrate, { passive: true, capture: true });
+  // WheelEvent extends MouseEvent, so the same handler works. Trackpad
+  // scrolling and pinching emit wheel events without any mousemove — without
+  // this, the sample goes stale during scroll/pinch and masks recalibrate
+  // only when the mouse finally moves.
+  window.addEventListener('wheel', calibrate as (e: Event) => void, {
+    passive: true,
+    capture: true,
+  });
 }
 // Focus/blur transitions drive whether stream masks are safe to paint (see
 // masking.ts): react immediately instead of waiting for the next poll tick,
