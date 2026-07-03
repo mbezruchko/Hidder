@@ -145,7 +145,7 @@ export function decideMasking(
 
     if (candidates.length === 1) {
       const t = candidates[0]!;
-      const rects = mapRects(t, normalizeWindowRect);
+      const rects = mapRects(t, (r, g) => normalizeWindowRect(r, g, session.frameWidth, session.frameHeight));
       decision =
         rects.length === 0
           ? { maskRects: [], blurTabIds: [t.tabId] }

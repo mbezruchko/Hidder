@@ -46,8 +46,38 @@ export function normalizeTabRect(r: Rect, g: WindowGeometry): Rect | null {
   });
 }
 
+// When calibrated, estimate the true window width/height from the frame
+// (ground truth for the captured window) instead of trusting outerWidth/
+// outerHeight — some browsers (e.g. Dia) misreport outer dims because their
+// window chrome isn't reflected in them. Assumes no right-side chrome
+// (standard for browsers), so estWidth = innerWidth + viewportOffsetX; the
+// frame aspect then gives estHeight.
+function estimatedWindowDims(
+  g: WindowGeometry,
+  frameWidth: number,
+  frameHeight: number,
+): { estWidth: number; estHeight: number } {
+  const estWidth = g.innerWidth + g.viewportOffsetX!;
+  const estHeight = estWidth / (frameWidth / frameHeight);
+  return { estWidth, estHeight };
+}
+
 /** Window capture: the frame is the whole browser window including chrome. */
-export function normalizeWindowRect(r: Rect, g: WindowGeometry): Rect | null {
+export function normalizeWindowRect(
+  r: Rect,
+  g: WindowGeometry,
+  frameWidth: number,
+  frameHeight: number,
+): Rect | null {
+  if (g.viewportOffsetX !== undefined && g.viewportOffsetY !== undefined) {
+    const { estWidth, estHeight } = estimatedWindowDims(g, frameWidth, frameHeight);
+    return clampNormalized({
+      x: (g.viewportOffsetX + r.x) / estWidth,
+      y: (g.viewportOffsetY + r.y) / estHeight,
+      width: r.width / estWidth,
+      height: r.height / estHeight,
+    });
+  }
   const { side, top } = chromeOffsets(g);
   return clampNormalized({
     x: (r.x + side) / g.outerWidth,
@@ -72,8 +102,20 @@ function aspectClose(a: number, b: number): boolean {
   return Math.abs(a - b) / b <= ASPECT_TOLERANCE;
 }
 
+// Sane range for chrome below the viewport implied by the estimated window
+// height. Slightly negative is allowed for rounding/sub-pixel noise; the
+// upper bound rules out e.g. DevTools docked to the bottom, or a frame that
+// actually belongs to a different window.
+const MIN_IMPLIED_BOTTOM_CHROME = -8;
+const MAX_IMPLIED_BOTTOM_CHROME = 120;
+
 export function windowMatchesFrame(g: WindowGeometry, frameWidth: number, frameHeight: number): boolean {
   if (frameWidth <= 0 || frameHeight <= 0) return false;
+  if (g.viewportOffsetX !== undefined && g.viewportOffsetY !== undefined) {
+    const { estHeight } = estimatedWindowDims(g, frameWidth, frameHeight);
+    const impliedBottomChrome = estHeight - g.innerHeight - g.viewportOffsetY;
+    return impliedBottomChrome >= MIN_IMPLIED_BOTTOM_CHROME && impliedBottomChrome <= MAX_IMPLIED_BOTTOM_CHROME;
+  }
   return aspectClose(g.outerWidth / g.outerHeight, frameWidth / frameHeight);
 }
 
