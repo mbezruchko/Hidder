@@ -3,6 +3,36 @@ import type { Rect } from '../shared/messages';
 export const MASK_COLOR = '#5f6368';
 const CORNER_RADIUS = 6;
 
+// Module-level cache: createPolicy() throws if called twice with the same
+// name, so the policy (or the fact that none is available) is resolved once
+// and reused for every masking pipeline created in this document.
+let ttPolicy: { createScriptURL(input: string): unknown } | null | undefined;
+
+function trustedWorkerUrl(url: string): string {
+  if (ttPolicy === undefined) {
+    const tt = (
+      globalThis as {
+        trustedTypes?: {
+          createPolicy(
+            name: string,
+            rules: { createScriptURL(input: string): string },
+          ): { createScriptURL(input: string): unknown };
+        };
+      }
+    ).trustedTypes;
+    if (tt) {
+      try {
+        ttPolicy = tt.createPolicy('hidder-worker', { createScriptURL: (input) => input });
+      } catch {
+        ttPolicy = null; // page whitelists policy names and ours isn't allowed
+      }
+    } else {
+      ttPolicy = null;
+    }
+  }
+  return ttPolicy ? (ttPolicy.createScriptURL(url) as string) : url;
+}
+
 export function maskTransformer(
   getRects: () => Rect[],
   isReady?: () => boolean,
@@ -82,7 +112,7 @@ export function createMaskingPipeline(
   if (workerSource) {
     try {
       const url = URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' }));
-      const worker = new Worker(url);
+      const worker = new Worker(trustedWorkerUrl(url));
       URL.revokeObjectURL(url);
       // A CSP-blocked blob worker does NOT throw in the constructor in Chrome:
       // it fires an async error event and its script never runs. So the
