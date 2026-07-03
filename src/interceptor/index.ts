@@ -54,6 +54,18 @@ function wrapStream(stream: MediaStream): MediaStream {
   const surface = (settings.displaySurface ?? 'monitor') as DisplaySurface;
   const sessionId = crypto.randomUUID();
 
+  console.debug(
+    '[hidder] session',
+    sessionId.slice(0, 8),
+    'surface',
+    surface,
+    'settings',
+    settings.width,
+    'x',
+    settings.height,
+    'dpr-independent normalized mapping',
+  );
+
   let ended = false;
   const end = () => {
     if (ended) return;

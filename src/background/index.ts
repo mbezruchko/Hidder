@@ -1,5 +1,6 @@
 import {
   PORT_NAME,
+  type DecisionDebug,
   type PortFromBackground,
   type PortToBackground,
   type StatusRequest,
@@ -18,6 +19,7 @@ const conns = new Set<Conn>();
 const sessions = new Map<string, { conn: Conn; state: SessionState }>();
 let enabled = true;
 let lastMaskCount = 0;
+let lastDebug: DecisionDebug[] = [];
 
 void chrome.storage.local.get({ enabled: true }).then((v) => {
   enabled = Boolean(v.enabled);
@@ -54,14 +56,18 @@ function recompute(): void {
   const states = trackerStates();
   const blur = new Set<number>();
   let maskCount = 0;
+  const debug: DecisionDebug[] = [];
 
   for (const { conn, state } of sessions.values()) {
     const decision = decideMasking(state, states, enabled);
     maskCount += decision.maskRects.length;
+    debug.push(decision.debug);
     sendTo(conn, { kind: 'mask-rects', sessionId: state.sessionId, rects: decision.maskRects });
     for (const id of decision.blurTabIds) blur.add(id);
   }
   lastMaskCount = maskCount;
+  lastDebug = debug;
+  console.debug('[hidder]', JSON.stringify(debug));
 
   for (const conn of conns) {
     if (!conn.topFrame) continue;
@@ -126,6 +132,7 @@ function endSession(sessionId: string): void {
   sessions.delete(sessionId);
   if (sessions.size === 0) {
     lastMaskCount = 0;
+    lastDebug = [];
     broadcast({ kind: 'tracking-stop' });
   } else {
     recompute();
@@ -155,7 +162,7 @@ chrome.runtime.onConnect.addListener((port) => {
 chrome.runtime.onMessage.addListener(
   (msg: StatusRequest, _sender, sendResponse: (r: StatusResponse) => void) => {
     if (msg?.kind === 'get-status') {
-      sendResponse({ sharing: sessions.size > 0, maskedFieldCount: lastMaskCount });
+      sendResponse({ sharing: sessions.size > 0, maskedFieldCount: lastMaskCount, debug: lastDebug });
     }
     return false;
   },

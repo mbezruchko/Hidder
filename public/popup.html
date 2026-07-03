@@ -4,10 +4,12 @@
     body { font: 13px system-ui; min-width: 220px; padding: 12px; }
     label { display: flex; gap: 8px; align-items: center; }
     #status { margin-top: 8px; color: #5f6368; }
+    #debug { margin-top: 8px; font-size: 10px; max-width: 360px; overflow: auto; color: #999; }
   </style></head>
   <body>
     <label><input type="checkbox" id="enabled" /> Protection enabled</label>
     <div id="status">…</div>
+    <pre id="debug" hidden></pre>
     <script src="popup.js"></script>
   </body>
 </html>
