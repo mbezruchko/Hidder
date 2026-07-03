@@ -48,3 +48,11 @@ npm run e2e       # Playwright end-to-end tests (headed Chromium)
 ```
 
 Load `dist/` via `chrome://extensions` → Developer mode → Load unpacked.
+
+## Incognito
+
+Chrome disables extensions in incognito windows by default. Enable it per
+extension: `chrome://extensions` → hidder → Details → **Allow in Incognito**.
+The manifest declares `"incognito": "spanning"`, so one background worker
+coordinates masking across regular and incognito windows — sharing from a
+regular window masks fields in incognito tabs and vice versa.
