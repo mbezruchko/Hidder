@@ -21,12 +21,19 @@ function approx(actual: number[], expected: [number, number, number], tol = 12):
 
 test.beforeAll(async () => {
   server = http.createServer((req, res) => {
-    const isCaller = req.url === '/caller.html' || req.url === '/caller-csp.html';
+    const isCaller =
+      req.url === '/caller.html' || req.url === '/caller-csp.html' || req.url === '/caller-tt.html';
     const file = isCaller ? 'caller.html' : 'form.html';
     res.setHeader('content-type', 'text/html');
     if (req.url === '/caller-csp.html') {
       // blocks the blob mask worker — forces the main-thread fallback path
       res.setHeader('content-security-policy', "worker-src 'none'");
+    }
+    if (req.url === '/caller-tt.html') {
+      // enforces Trusted Types for script sinks (no policy whitelist), like
+      // meet.google.com — the worker path must wrap the blob URL in a
+      // TrustedScriptURL instead of falling back to the main thread
+      res.setHeader('content-security-policy', "require-trusted-types-for 'script'");
     }
     res.end(readFileSync(path.join(HARNESS, file)));
   });
@@ -100,6 +107,39 @@ test('masks fields when page CSP blocks blob workers (main-thread fallback)', as
   await form.goto(`${baseUrl}/form.html`);
   const caller = await context.newPage();
   await caller.goto(`${baseUrl}/caller-csp.html`);
+  await caller.click('#start');
+  await caller.waitForFunction(() => (window as never as { __frames?: number }).__frames! > 5);
+
+  const points = await form.evaluate(() => {
+    const center = (id: string) => {
+      const r = document.getElementById(id)!.getBoundingClientRect();
+      return {
+        nx: (r.x + r.width / 2) / window.innerWidth,
+        ny: (r.y + r.height / 2) / window.innerHeight,
+      };
+    };
+    return { email: center('email'), plain: center('plain') };
+  });
+
+  await expect
+    .poll(async () => approx(await pixelAt(caller, points.email.nx, points.email.ny), MASK_RGB), {
+      timeout: 10_000,
+    })
+    .toBe(true);
+  // negative controls: a full-frame paint must not pass — the plain comment
+  // field stays unmasked (white background) and the far corner is untouched
+  expect(approx(await pixelAt(caller, points.plain.nx, points.plain.ny), WHITE)).toBe(true);
+  expect(approx(await pixelAt(caller, 0.95, 0.95), WHITE)).toBe(true);
+
+  await caller.close();
+  await form.close();
+});
+
+test('masks fields on pages enforcing Trusted Types', async () => {
+  const form = await context.newPage();
+  await form.goto(`${baseUrl}/form.html`);
+  const caller = await context.newPage();
+  await caller.goto(`${baseUrl}/caller-tt.html`);
   await caller.click('#start');
   await caller.waitForFunction(() => (window as never as { __frames?: number }).__frames! > 5);
 
