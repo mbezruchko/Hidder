@@ -34,6 +34,12 @@ interface Conn {
 const conns = new Set<Conn>();
 const sessions = new Map<string, { conn: Conn; state: SessionState }>();
 let enabled = true;
+// Whether the browser is the frontmost app (any window focused). Drives whether
+// stream masks are safe to paint (see masking.ts). Sourced from chrome.windows,
+// NOT any tab's document.hasFocus() — the latter also drops when focus moves to
+// the omnibox or the extension's own toolbar icon while the browser stays
+// frontmost. Defaults true so masks stay put until proven otherwise (protective).
+let browserFrontmost = true;
 let lastMaskCount = 0;
 let lastDebug: DecisionDebug[] = [];
 
@@ -99,7 +105,7 @@ function recompute(): void {
   const debug: DecisionDebug[] = [];
 
   for (const { conn, state } of sessions.values()) {
-    const decision = decideMasking(state, states, enabled);
+    const decision = decideMasking(state, states, enabled, browserFrontmost);
     maskCount += decision.maskRects.length;
     debug.push(decision.debug);
     sendTo(conn, { kind: 'mask-rects', sessionId: state.sessionId, rects: decision.maskRects });
@@ -197,6 +203,28 @@ try {
   });
 } catch {
   // onZoomChange unavailable in this environment — conns stay at zoom 1
+}
+
+// Track whether the browser is the frontmost app. onFocusChanged reports
+// WINDOW_ID_NONE only when focus leaves the browser entirely (another app);
+// focusing the omnibox or clicking the extension's own toolbar icon keeps a
+// real window id, so masks are NOT dropped just because the panel was opened.
+try {
+  void chrome.windows
+    .getLastFocused()
+    .then((w) => {
+      browserFrontmost = w.focused ?? true;
+      recompute();
+    })
+    .catch(() => {});
+  chrome.windows.onFocusChanged.addListener((windowId) => {
+    const next = windowId !== chrome.windows.WINDOW_ID_NONE;
+    if (next === browserFrontmost) return;
+    browserFrontmost = next;
+    recompute();
+  });
+} catch {
+  // windows API unavailable in this environment — stay frontmost (protective)
 }
 
 chrome.runtime.onConnect.addListener((port) => {

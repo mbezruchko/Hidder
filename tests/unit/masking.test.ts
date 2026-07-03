@@ -197,8 +197,9 @@ describe('decideMasking', () => {
       };
       const d = decideMasking(
         session({ surface: 'window', frameWidth: 1600, frameHeight: 975 }),
-        [tracker({ tabId: 1, geometry: diaLikeGeometry, focused: false })],
+        [tracker({ tabId: 1, geometry: diaLikeGeometry })],
         true,
+        false, // another app is frontmost
       );
       expect(d.maskRects).toEqual([]);
     });
@@ -301,28 +302,27 @@ describe('decideMasking', () => {
       expect(d).toMatchObject({ maskRects: [], blurTabIds: [] });
     });
 
-    it('drops masks (not blur) when no browser tab is focused', () => {
+    it('drops masks (not blur) when the browser is not frontmost', () => {
       const d = decideMasking(
         session({ surface: 'monitor', frameWidth: 2000, frameHeight: 1000 }),
-        [tracker({ focused: false })],
+        [tracker({})],
         true,
+        false, // another app is frontmost
       );
       expect(d.maskRects).toEqual([]);
       expect(d.blurTabIds).toEqual([]);
       expect(d.debug.trackers[0]!.outcome).toBe('skipped:browser-unfocused');
     });
 
-    it('keeps masking when another tracker keeps the browser focused', () => {
-      // tracker 2's window is placed away from tracker 1's field (screenX 1500)
-      // so this exercises only the global browserFocused flag, not the
-      // focused-window occlusion rule covered below.
+    it('keeps masking while the browser is frontmost even without page keyboard focus', () => {
+      // Clicking the omnibox or the extension's own toolbar icon takes keyboard
+      // focus off the page (document.hasFocus() false) while the browser stays
+      // frontmost. Masks must stay — the fields are still on the shared screen.
       const d = decideMasking(
         session({ surface: 'monitor', frameWidth: 2000, frameHeight: 1000 }),
-        [
-          tracker({ tabId: 1, focused: false }),
-          tracker({ tabId: 2, rects: [], focused: true, geometry: { ...geometry, screenX: 1500 } }),
-        ],
+        [tracker({ focused: false })],
         true,
+        true, // browser still frontmost
       );
       expect(d.blurTabIds).toEqual([]);
       expect(d.maskRects).toHaveLength(1);
