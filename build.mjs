@@ -5,7 +5,7 @@ const watch = process.argv.includes('--watch');
 
 mkdirSync('dist', { recursive: true });
 cpSync('public/manifest.json', 'dist/manifest.json');
-cpSync('public/popup.html', 'dist/popup.html');
+cpSync('public/icons', 'dist/icons', { recursive: true });
 
 const options = {
   bundle: true,
@@ -17,7 +17,7 @@ const options = {
     tracker: 'src/tracker/index.ts',
     interceptor: 'src/interceptor/index.ts',
     maskWorker: 'src/interceptor/maskWorker.ts',
-    popup: 'src/popup/popup.ts',
+    panel: 'src/panel/index.ts',
   },
   logLevel: 'info',
 };
