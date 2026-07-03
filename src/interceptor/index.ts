@@ -57,10 +57,13 @@ function wrapStream(stream: MediaStream): MediaStream {
   };
 
   let rects: Rect[] = [];
+  let bailed = false;
   const masked = createMaskingPipeline(src, () => rects, () => {
+    if (bailed) return;
     src.stop();
     end();
   });
+  const nativeMaskedStop = masked.stop.bind(masked);
   sessions.set(sessionId, (r) => {
     rects = r;
   });
@@ -83,18 +86,20 @@ function wrapStream(stream: MediaStream): MediaStream {
 
     src.addEventListener('ended', end);
 
-    const originalStop = masked.stop.bind(masked);
     masked.stop = () => {
       src.stop();
-      originalStop();
+      nativeMaskedStop();
       end();
     };
 
     return new MediaStream([masked, ...stream.getAudioTracks()]);
   } catch (err) {
+    // Bail-out must fail open with a LIVE original stream: never touch src here,
+    // and suppress the pipeline's onError (which would stop src) once we bail.
+    bailed = true;
     sessions.delete(sessionId);
     try {
-      masked.stop();
+      nativeMaskedStop();
     } catch {
       /* best effort */
     }
