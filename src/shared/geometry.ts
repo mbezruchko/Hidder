@@ -13,6 +13,7 @@ export function clampNormalized(r: Rect): Rect | null {
   const y0 = Math.max(0, r.y);
   const x1 = Math.min(1, r.x + r.width);
   const y1 = Math.min(1, r.y + r.height);
+  if (!Number.isFinite(x0) || !Number.isFinite(y0) || !Number.isFinite(x1) || !Number.isFinite(y1)) return null;
   if (x1 <= x0 || y1 <= y0) return null;
   return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
 }
