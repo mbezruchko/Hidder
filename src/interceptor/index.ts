@@ -8,6 +8,22 @@ import {
 } from '../shared/messages';
 import { createMaskingPipeline } from './processor';
 
+// MAIN world persists across extension reloads (unlike the isolated world), so
+// the first-injected interceptor keeps patching getDisplayMedia for the whole
+// document's lifetime. Re-injecting after an extension reload (or via
+// injectIntoExistingTabs) must not re-patch: the original patch is self-contained
+// and keeps working across reloads because all its I/O flows over
+// window.postMessage, relayed by whichever isolated-world tracker is currently
+// alive — so skip out early rather than wrapping getDisplayMedia twice.
+if ((window as { __hidderInterceptor?: boolean }).__hidderInterceptor) {
+  // already patched in this world — bail out before touching anything else.
+} else {
+  (window as { __hidderInterceptor?: boolean }).__hidderInterceptor = true;
+
+  initInterceptor();
+}
+
+function initInterceptor(): void {
 const sessions = new Map<string, (rects: Rect[]) => void>();
 
 let workerSource: string | null = null;
@@ -145,5 +161,6 @@ if (
     }
   };
 }
+} // end initInterceptor
 
 export {};

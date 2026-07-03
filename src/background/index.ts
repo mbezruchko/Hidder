@@ -174,6 +174,33 @@ chrome.runtime.onMessage.addListener(
   },
 );
 
+// Content scripts only run in pages loaded after install/update — already-open
+// tabs are otherwise unprotected until manually reloaded. Inject into them here.
+chrome.runtime.onInstalled.addListener(() => {
+  void injectIntoExistingTabs();
+});
+
+async function injectIntoExistingTabs(): Promise<void> {
+  const tabs = await chrome.tabs.query({});
+  await Promise.allSettled(
+    tabs
+      .filter((t) => t.id !== undefined && t.url !== undefined && /^(https?|file):/.test(t.url))
+      .flatMap((t) => [
+        chrome.scripting.executeScript({
+          target: { tabId: t.id!, allFrames: true },
+          files: ['tracker.js'],
+          injectImmediately: true,
+        }),
+        chrome.scripting.executeScript({
+          target: { tabId: t.id!, allFrames: true },
+          files: ['interceptor.js'],
+          world: 'MAIN',
+          injectImmediately: true,
+        }),
+      ]),
+  );
+}
+
 // e2e debug hook (harmless in production; not reachable from web pages)
 (globalThis as Record<string, unknown>).__hidderDebug = () => ({
   sessions: sessions.size,
