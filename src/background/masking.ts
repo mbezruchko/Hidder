@@ -15,6 +15,7 @@ export interface TrackerState {
   visible: boolean;
   rects: Rect[];
   geometry: WindowGeometry | null;
+  focused: boolean;
 }
 
 export interface SessionState {
@@ -86,6 +87,13 @@ export function decideMasking(
   enabled: boolean,
 ): MaskingDecision & { debug: DecisionDebug } {
   if (!enabled) return finish(session, enabled, { maskRects: [], blurTabIds: [] }, []);
+
+  // During window/monitor shares, mask rects are painted at screen coordinates.
+  // If no browser tab has focus (user switched to another app), those rects
+  // would float over that other app as visible gray boxes. Drop them — local
+  // blur (which protects the page's own pixels) is unaffected. Tab capture
+  // ('browser' surface) never shows other apps, so it ignores focus entirely.
+  const browserFocused = trackers.some((t) => t.focused);
 
   const visibleWithFields = trackers.filter(
     (t) => t.visible && t.rects.length > 0 && t.geometry !== null,
@@ -188,6 +196,15 @@ export function decideMasking(
       decision = { maskRects, blurTabIds };
     }
 
+    // Stream masks are unsafe to paint when the browser has no focus (see
+    // comment above) — drop them without touching the blur decisions.
+    if (!browserFocused && decision.maskRects.length > 0) {
+      decision = { maskRects: [], blurTabIds: decision.blurTabIds };
+      for (const [tabId, outcome] of outcomeByTabId) {
+        if (outcome.startsWith('masked:')) outcomeByTabId.set(tabId, 'skipped:browser-unfocused');
+      }
+    }
+
     const debugTrackers = trackers.map((t) => {
       if (!t.visible) return trackerDebug(t, 'skipped:hidden');
       if (t.rects.length === 0) return trackerDebug(t, 'skipped:no-fields');
@@ -220,6 +237,8 @@ export function decideMasking(
       debugTrackers.push(
         trackerDebug(t, result.reason === 'aspect-mismatch' ? 'blur:aspect-mismatch' : 'blur:rects-out-of-frame'),
       );
+    } else if (!browserFocused) {
+      debugTrackers.push(trackerDebug(t, 'skipped:browser-unfocused'));
     } else {
       maskRects.push(...result.rects);
       debugTrackers.push(trackerDebug(t, `masked:${result.rects.length}`));

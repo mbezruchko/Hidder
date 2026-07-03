@@ -85,6 +85,11 @@ function handleMessage(conn: Conn, msg: PortToBackground): void {
           visible: true,
           rects: [],
           geometry: null,
+          // Default to focused: fields-update arrives within ~100ms of tracking
+          // start and overwrites this, so the staleness window is negligible —
+          // and failing toward "focused" keeps masks (protective) rather than
+          // dropping them (which would be the wrong failure direction).
+          focused: true,
         };
       }
       if (sessions.size > 0) sendTo(conn, { kind: 'tracking-start', blurIframes: enabled });
@@ -94,6 +99,7 @@ function handleMessage(conn: Conn, msg: PortToBackground): void {
         conn.state.rects = msg.rects;
         conn.state.geometry = msg.geometry;
         conn.state.visible = msg.visible;
+        conn.state.focused = msg.focused;
         recompute();
       }
       break;

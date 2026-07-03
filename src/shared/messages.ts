@@ -63,7 +63,7 @@ export const PORT_NAME = 'hidder';
 /** content script -> background. Session messages are relayed MainWorldMessages. */
 export type PortToBackground =
   | { kind: 'tracker-hello'; captureHandle: string | null; topFrame: boolean }
-  | { kind: 'fields-update'; rects: Rect[]; geometry: WindowGeometry; visible: boolean }
+  | { kind: 'fields-update'; rects: Rect[]; geometry: WindowGeometry; visible: boolean; focused: boolean }
   | MainWorldMessage;
 
 /** background -> content script. mask-rects is relayed on to the MAIN world. */

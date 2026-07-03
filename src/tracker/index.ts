@@ -63,6 +63,16 @@ if (topFrame) {
   window.addEventListener('mousemove', calibrate, { passive: true, capture: true });
   window.addEventListener('mousedown', calibrate, { passive: true, capture: true });
 }
+// Focus/blur transitions drive whether stream masks are safe to paint (see
+// masking.ts): react immediately instead of waiting for the next poll tick,
+// so switching to another app doesn't leave floating boxes on screen.
+if (topFrame) {
+  const onFocusChange = (): void => {
+    if (tracking) poll();
+  };
+  window.addEventListener('focus', onFocusChange);
+  window.addEventListener('blur', onFocusChange);
+}
 const pendingMainMessages: MainWorldMessage[] = [];
 // Cache of live 'session-started' payloads, keyed by sessionId. The capturing
 // tab's bridge sees every session-lifecycle message, so it can re-announce
@@ -101,6 +111,7 @@ function poll(): void {
     rects: collectFieldRects(document),
     geometry: snapshotGeometry(),
     visible: document.visibilityState === 'visible',
+    focused: document.hasFocus(),
   };
   const key = JSON.stringify(update);
   if (key === lastSent) return;
