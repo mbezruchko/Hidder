@@ -11,6 +11,13 @@ import {
 import { collectFieldRects } from './scanner';
 import { applyLocalBlur, removeLocalBlur } from './localBlur';
 
+// Guard against double-activation in this frame: injectIntoExistingTabs (background)
+// can inject this script into a page that already has a live tracker from before an
+// extension reload, and the old tracker may still be running (see goInert() below for
+// why it doesn't just die on its own). Only the first tracker in a frame runs; a
+// second injection is a silent no-op so it never captures the first one's local-blur
+// state as its own "prior" filter (which would otherwise risk a permanent blur).
+function initTracker(): void {
 const topFrame = window === window.top;
 // Same-origin iframe fields are already covered by the top frame's rect
 // composition (see scanner.ts), so only cross-origin iframes — invisible to
@@ -171,17 +178,35 @@ function handlePortMessage(msg: PortFromBackground): void {
   }
 }
 
+// If the extension context is gone (this script is an orphan left over from
+// before an extension reload), go fully inert: stop polling, drop any local
+// blur, and detach the relay listener so a newly injected tracker can own the
+// page cleanly instead of racing a zombie that would otherwise poll/reconnect
+// forever and could capture a stale 'blur(8px)' as its own "prior" filter.
+function goInert(): void {
+  stopTracking();
+  window.removeEventListener('message', handleWindowMessage);
+}
+
 function connect(): void {
   try {
     port = chrome.runtime.connect({ name: PORT_NAME });
   } catch {
     port = null;
+    if (!chrome.runtime?.id) {
+      goInert();
+      return;
+    }
     window.setTimeout(connect, RECONNECT_MS);
     return;
   }
   port.onMessage.addListener(handlePortMessage);
   port.onDisconnect.addListener(() => {
     port = null;
+    if (!chrome.runtime?.id) {
+      goInert();
+      return;
+    }
     window.setTimeout(connect, RECONNECT_MS);
   });
   send({ kind: 'tracker-hello', captureHandle, topFrame });
@@ -192,7 +217,7 @@ function connect(): void {
 }
 
 // Relay MAIN world session messages to the background.
-window.addEventListener('message', (e: MessageEvent) => {
+function handleWindowMessage(e: MessageEvent): void {
   if (e.source !== window) return;
   const env = e.data as BusEnvelope | undefined;
   if (!env || env.source !== BUS_SOURCE) return;
@@ -214,7 +239,8 @@ window.addEventListener('message', (e: MessageEvent) => {
   }
   if (port) send(payload);
   else pendingMainMessages.push(payload);
-});
+}
+window.addEventListener('message', handleWindowMessage);
 
 connect();
 
@@ -230,6 +256,15 @@ if (topFrame) {
     .catch(() => {
       // worker bundle unavailable — MAIN world keeps main-thread processing
     });
+}
+} // end initTracker
+
+if ((window as { __hidderTracker?: boolean }).__hidderTracker) {
+  // already active in this world — a live tracker (this frame's own, or one
+  // injected earlier) owns the page; do nothing.
+} else {
+  (window as { __hidderTracker?: boolean }).__hidderTracker = true;
+  initTracker();
 }
 
 export {}; // keep this file a module

@@ -3,7 +3,8 @@
   "name": "hidder",
   "version": "0.1.0",
   "description": "Hides email, login and password fields in browser screen sharing.",
-  "permissions": ["storage"],
+  "permissions": ["storage", "scripting"],
+  "host_permissions": ["<all_urls>"],
   "incognito": "spanning",
   "background": { "service_worker": "background.js" },
   "content_scripts": [
