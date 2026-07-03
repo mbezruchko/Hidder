@@ -1,0 +1,57 @@
+import type { Rect } from '../shared/messages';
+
+export const MASK_COLOR = '#5f6368';
+const CORNER_RADIUS = 6;
+
+export function maskTransformer(getRects: () => Rect[]): Transformer<VideoFrame, VideoFrame> {
+  let canvas: OffscreenCanvas | null = null;
+  let ctx: OffscreenCanvasRenderingContext2D | null = null;
+
+  return {
+    transform(frame, controller) {
+      const rects = getRects();
+      if (rects.length === 0) {
+        controller.enqueue(frame); // passthrough: near-zero cost
+        return;
+      }
+      const w = frame.displayWidth;
+      const h = frame.displayHeight;
+      if (!canvas || canvas.width !== w || canvas.height !== h) {
+        canvas = new OffscreenCanvas(w, h);
+        ctx = canvas.getContext('2d');
+      }
+      if (!ctx) {
+        controller.enqueue(frame); // cannot draw — fail open
+        return;
+      }
+      ctx.drawImage(frame, 0, 0, w, h);
+      ctx.fillStyle = MASK_COLOR;
+      for (const r of rects) {
+        ctx.beginPath();
+        ctx.roundRect(r.x * w, r.y * h, r.width * w, r.height * h, CORNER_RADIUS);
+        ctx.fill();
+      }
+      const masked = new VideoFrame(canvas, {
+        timestamp: frame.timestamp,
+        duration: frame.duration ?? undefined,
+      });
+      frame.close();
+      controller.enqueue(masked);
+    },
+  };
+}
+
+export function createMaskingPipeline(
+  src: MediaStreamVideoTrack,
+  getRects: () => Rect[],
+): MediaStreamVideoTrack {
+  const processor = new MediaStreamTrackProcessor({ track: src });
+  const generator = new MediaStreamTrackGenerator({ kind: 'video' });
+  processor.readable
+    .pipeThrough(new TransformStream(maskTransformer(getRects)))
+    .pipeTo(generator.writable)
+    .catch(() => {
+      // pipeline broke mid-stream; the source track keeps the page's call alive
+    });
+  return generator as unknown as MediaStreamVideoTrack;
+}
