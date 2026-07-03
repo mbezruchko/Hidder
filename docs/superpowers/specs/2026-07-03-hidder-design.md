@@ -68,6 +68,7 @@ Dormant until background broadcasts "sharing active". Then:
 - **Sends window geometry** alongside rects: `screenX/Y`, `outerWidth/Height`, `innerWidth/Height`, `devicePixelRatio`.
 - **Registers a Capture Handle:** calls `setCaptureHandleConfig({ handle: <uuid>, exposeOrigin: false, permittedOrigins: ['*'] })` (top frame only) so the interceptor can identify this tab when it is tab-captured.
 - **Local CSS blur fallback:** on background command, applies `filter: blur()` to sensitive fields directly (used when frame mapping is not confident).
+- **Bridge duty:** the isolated-world script also relays `window.postMessage` traffic between the MAIN-world interceptor/processor and the background (MAIN world has no `chrome.runtime` access).
 
 ### 4. Background service worker
 
