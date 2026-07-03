@@ -7,6 +7,26 @@ export function padRect(r: Rect, pad: number): Rect {
   return { x: r.x - pad, y: r.y - pad, width: r.width + 2 * pad, height: r.height + 2 * pad };
 }
 
+// The parameter type here is structurally identical to background/masking.ts's
+// exported `MotionExtension` interface (left/right/top/bottom CSS px). Kept as an
+// inline shape rather than an import so this shared/ module never depends on
+// background/ — callers just pass a MotionExtension value, which matches
+// structurally without an import.
+/** Like padRect, but each edge gets its own extra padding on top of `base`:
+ * `base` is applied symmetrically (e.g. MASK_PADDING_CSS), and `m` adds a
+ * per-edge amount covering directional motion since the previous update. */
+export function padRectDirectional(
+  r: Rect,
+  base: number,
+  m: { left: number; right: number; top: number; bottom: number },
+): Rect {
+  const left = base + m.left;
+  const right = base + m.right;
+  const top = base + m.top;
+  const bottom = base + m.bottom;
+  return { x: r.x - left, y: r.y - top, width: r.width + left + right, height: r.height + top + bottom };
+}
+
 /** Clamp a normalized rect into [0..1]; null when fully outside or degenerate. */
 export function clampNormalized(r: Rect): Rect | null {
   const x0 = Math.max(0, r.x);

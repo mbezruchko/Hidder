@@ -102,6 +102,73 @@ test('masks sensitive fields in a tab share, leaves the rest untouched', async (
   await form.close();
 });
 
+test('masks fields correctly after the tab is page-zoomed (DIP normalization)', async () => {
+  const form = await context.newPage();
+  await form.goto(`${baseUrl}/form.html`);
+
+  const caller = await context.newPage();
+  await caller.goto(`${baseUrl}/caller.html`);
+  await caller.click('#start');
+  await caller.waitForFunction(() => (window as never as { __frames?: number }).__frames! > 5);
+
+  const centers = () =>
+    form.evaluate(() => {
+      const center = (id: string) => {
+        const r = document.getElementById(id)!.getBoundingClientRect();
+        return {
+          nx: (r.x + r.width / 2) / window.innerWidth,
+          ny: (r.y + r.height / 2) / window.innerHeight,
+        };
+      };
+      return { email: center('email'), password: center('password'), plain: center('plain') };
+    });
+
+  const points = await centers();
+  await expect
+    .poll(async () => approx(await pixelAt(caller, points.email.nx, points.email.ny), MASK_RGB), {
+      timeout: 10_000,
+    })
+    .toBe(true);
+
+  try {
+    // Content scripts can't read/set page zoom (see normalizeToDip in
+    // background/masking.ts) — only the background service worker can, via
+    // chrome.tabs.setZoom/getZoom.
+    await background.evaluate(async () => {
+      const [tab] = await chrome.tabs.query({ title: 'HidderForm' });
+      await chrome.tabs.setZoom(tab!.id!, 1.5);
+    });
+
+    // Field positions in viewport-fraction terms shift once the zoom reflow
+    // shrinks window.innerWidth/innerHeight (the fields themselves keep their
+    // literal CSS px position; only the fraction of the viewport they occupy
+    // changes) — recompute the centers against the zoomed layout.
+    const zoomedPoints = await centers();
+
+    await expect
+      .poll(
+        async () => approx(await pixelAt(caller, zoomedPoints.email.nx, zoomedPoints.email.ny), MASK_RGB),
+        { timeout: 10_000 },
+      )
+      .toBe(true);
+    expect(
+      approx(await pixelAt(caller, zoomedPoints.password.nx, zoomedPoints.password.ny), MASK_RGB),
+    ).toBe(true);
+    // negative control: the plain comment field stays unmasked (white background)
+    expect(approx(await pixelAt(caller, zoomedPoints.plain.nx, zoomedPoints.plain.ny), WHITE)).toBe(true);
+    // far corner untouched
+    expect(approx(await pixelAt(caller, 0.95, 0.95), WHITE)).toBe(true);
+  } finally {
+    await background.evaluate(async () => {
+      const [tab] = await chrome.tabs.query({ title: 'HidderForm' });
+      await chrome.tabs.setZoom(tab!.id!, 1);
+    });
+  }
+
+  await caller.close();
+  await form.close();
+});
+
 test('masks fields when page CSP blocks blob workers (main-thread fallback)', async () => {
   const form = await context.newPage();
   await form.goto(`${baseUrl}/form.html`);

@@ -3,16 +3,31 @@ import {
   type DecisionDebug,
   type PortFromBackground,
   type PortToBackground,
+  type Rect,
   type StatusRequest,
   type StatusResponse,
+  type WindowGeometry,
 } from '../shared/messages';
-import { computeMotionPad, decideMasking, type SessionState, type TrackerState } from './masking';
+import { computeMotionExtension, decideMasking, normalizeToDip, type SessionState, type TrackerState } from './masking';
+
+interface RawFieldsUpdate {
+  rects: Rect[];
+  geometry: WindowGeometry;
+  visible: boolean;
+  focused: boolean;
+}
 
 interface Conn {
   port: chrome.runtime.Port;
   tabId: number;
   topFrame: boolean;
   state: TrackerState | null; // null until tracker-hello (top frames only)
+  /** This tab's current page zoom factor (chrome.tabs.getZoom), 1 until resolved. */
+  zoom: number;
+  /** Last fields-update as received from the tracker, pre-normalizeToDip. Kept
+   * so a zoom change (chrome.tabs.onZoomChange) can re-derive TrackerState
+   * immediately instead of waiting for the next poll tick. */
+  lastRaw: RawFieldsUpdate | null;
 }
 
 const conns = new Set<Conn>();
@@ -50,6 +65,30 @@ function trackerStates(): TrackerState[] {
   return [...conns]
     .filter((c) => c.topFrame && c.state !== null)
     .map((c) => c.state!);
+}
+
+/** Re-derive `conn.state` from the last raw fields-update (as received from
+ * the tracker, in zoomed CSS px) at the conn's current zoom factor. Used both
+ * for a fresh fields-update and to re-normalize immediately after a zoom
+ * change, without waiting for the next poll tick. */
+function applyRawUpdate(conn: Conn): void {
+  if (!conn.state || !conn.lastRaw) return;
+  const { visible, focused, ...raw } = conn.lastRaw;
+  const normalized = normalizeToDip(raw, conn.zoom);
+  const prev = conn.state.geometry ? { rects: conn.state.rects, geometry: conn.state.geometry } : null;
+  conn.state.motion = computeMotionExtension(prev, normalized);
+  conn.state.rects = normalized.rects;
+  conn.state.geometry = normalized.geometry;
+  conn.state.visible = visible;
+  conn.state.focused = focused;
+}
+
+function setZoom(conn: Conn, zoom: number): void {
+  conn.zoom = zoom;
+  if (conn.lastRaw) {
+    applyRawUpdate(conn);
+    recompute();
+  }
 }
 
 function recompute(): void {
@@ -90,21 +129,15 @@ function handleMessage(conn: Conn, msg: PortToBackground): void {
           // and failing toward "focused" keeps masks (protective) rather than
           // dropping them (which would be the wrong failure direction).
           focused: true,
-          motionPad: 0,
+          motion: { left: 0, right: 0, top: 0, bottom: 0 },
         };
       }
       if (sessions.size > 0) sendTo(conn, { kind: 'tracking-start', blurIframes: enabled });
       break;
     case 'fields-update':
       if (conn.state) {
-        const prev = conn.state.geometry
-          ? { rects: conn.state.rects, geometry: conn.state.geometry }
-          : null;
-        conn.state.motionPad = computeMotionPad(prev, { rects: msg.rects, geometry: msg.geometry });
-        conn.state.rects = msg.rects;
-        conn.state.geometry = msg.geometry;
-        conn.state.visible = msg.visible;
-        conn.state.focused = msg.focused;
+        conn.lastRaw = { rects: msg.rects, geometry: msg.geometry, visible: msg.visible, focused: msg.focused };
+        applyRawUpdate(conn);
         recompute();
       }
       break;
@@ -150,12 +183,32 @@ function endSession(sessionId: string): void {
   }
 }
 
+// Page zoom (chrome.tabs.getZoom/onZoomChange) is only visible to the
+// background — content scripts have no API for it — so masking normalizes
+// rects/geometry into DIP here (see normalizeToDip) rather than in the
+// tracker. Pinch zoom (visualViewport.scale) is a separate, orthogonal
+// mechanism and is intentionally out of scope.
+try {
+  chrome.tabs.onZoomChange.addListener((info) => {
+    for (const conn of conns) {
+      if (conn.tabId === info.tabId) setZoom(conn, info.newZoomFactor);
+    }
+  });
+} catch {
+  // onZoomChange unavailable in this environment — conns stay at zoom 1
+}
+
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== PORT_NAME) return;
   const tabId = port.sender?.tab?.id;
   if (tabId === undefined) return;
-  const conn: Conn = { port, tabId, topFrame: false, state: null };
+  const conn: Conn = { port, tabId, topFrame: false, state: null, zoom: 1, lastRaw: null };
   conns.add(conn);
+  try {
+    void chrome.tabs.getZoom(tabId).then((z) => setZoom(conn, z)).catch(() => {});
+  } catch {
+    // getZoom unavailable in this environment — conn stays at the default zoom of 1
+  }
   port.onMessage.addListener((msg: PortToBackground) => {
     if (msg.kind === 'tracker-hello') conn.topFrame = msg.topFrame;
     handleMessage(conn, msg);
