@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { toVisualRect, toVisualPoint, currentVisualViewport } from '../../src/tracker/viewportTransform';
+import {
+  toVisualRect,
+  toVisualPoint,
+  currentVisualViewport,
+  rescalePointerClient,
+} from '../../src/tracker/viewportTransform';
 
 describe('toVisualRect', () => {
   it('is identity at scale 1 with zero offsets', () => {
@@ -34,5 +39,17 @@ describe('currentVisualViewport', () => {
   it('falls back to identity when visualViewport is undefined', () => {
     const win = { visualViewport: undefined } as unknown as Window;
     expect(currentVisualViewport(win)).toEqual({ scale: 1, offsetLeft: 0, offsetTop: 0 });
+  });
+});
+
+describe('rescalePointerClient', () => {
+  it('is identity when devicePixelRatio has not changed since the sample', () => {
+    expect(rescalePointerClient({ x: 500, y: 300 }, 2, 2)).toEqual({ x: 500, y: 300 });
+  });
+
+  it('rescales client coords for a zoom change from 1 to 1.25 on base dpr 2', () => {
+    // sample taken at zoom 1 (dpr 2), snapshot taken at zoom 1.25 (dpr 2.5)
+    // factor = sampleDpr / currentDpr = 2 / 2.5 = 0.8
+    expect(rescalePointerClient({ x: 1000, y: 500 }, 2, 2.5)).toEqual({ x: 800, y: 400 });
   });
 });

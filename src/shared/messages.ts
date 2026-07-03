@@ -22,13 +22,19 @@ export interface WindowGeometry {
   innerHeight: number;
   screenWidth: number;
   screenHeight: number;
-  /** Raw last mouse sample from the tracker (client coords are CSS px at the
-   *  page's current zoom level; screen coords are device-independent px).
-   *  Undefined until the user first moves the mouse in this document. The
-   *  tracker cannot read page zoom itself (only the background can, via
-   *  chrome.tabs.getZoom), so it forwards this raw sample instead of
-   *  computing viewportOffsetX/Y directly. */
-  pointer?: { screenX: number; screenY: number; clientX: number; clientY: number };
+  /** Raw last mouse sample from the tracker. Undefined until the user first
+   *  moves the mouse in this document. The tracker cannot read page zoom
+   *  itself (only the background can, via chrome.tabs.getZoom), so it
+   *  forwards this raw sample instead of computing viewportOffsetX/Y
+   *  directly. */
+  pointer?: {
+    /** Pointer screen position relative to the window origin (DIP) at sample time — stable across window moves. */
+    relScreenX: number;
+    relScreenY: number;
+    /** Layout-viewport coords already rescaled to CURRENT zoom units and visual-viewport-transformed by the tracker. */
+    clientX: number;
+    clientY: number;
+  };
   /** Viewport origin relative to the window origin (CSS px, DIP-normalized).
    *  Set by the BACKGROUND (see normalizeToDip in background/masking.ts) by
    *  combining `pointer` with the tab's zoom factor — the tracker always

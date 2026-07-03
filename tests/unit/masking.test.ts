@@ -543,7 +543,7 @@ describe('computeMotionExtension', () => {
 describe('normalizeToDip', () => {
   const withPointer: WindowGeometry = {
     ...geometry,
-    pointer: { screenX: 150, screenY: 250, clientX: 40, clientY: 60 },
+    pointer: { relScreenX: 150, relScreenY: 250, clientX: 40, clientY: 60 },
   };
   const update = { rects: [fieldRect], geometry: withPointer };
 
@@ -552,9 +552,9 @@ describe('normalizeToDip', () => {
     expect(result.rects).toEqual(update.rects);
     expect(result.geometry.innerWidth).toBe(withPointer.innerWidth);
     expect(result.geometry.innerHeight).toBe(withPointer.innerHeight);
-    // offset = screenX_ptr - screenX - clientX*zoom = 150 - 0 - 40*1 = 110
+    // offset = relScreenX - clientX*zoom = 150 - 40*1 = 110
     expect(result.geometry.viewportOffsetX).toBeCloseTo(110, 5);
-    expect(result.geometry.viewportOffsetY).toBeCloseTo(190, 5); // 250 - 0 - 60
+    expect(result.geometry.viewportOffsetY).toBeCloseTo(190, 5); // 250 - 60
   });
 
   it('scales rects and inner dims by zoom 1.5, and derives the offset with the same scale factor', () => {
@@ -562,9 +562,9 @@ describe('normalizeToDip', () => {
     expect(result.rects[0]).toEqual({ x: 150, y: 150, width: 300, height: 60 });
     expect(result.geometry.innerWidth).toBe(1500);
     expect(result.geometry.innerHeight).toBe(750);
-    // offset = screenX_ptr - screenX - clientX*1.5 = 150 - 0 - 60 = 90
+    // offset = relScreenX - clientX*1.5 = 150 - 60 = 90
     expect(result.geometry.viewportOffsetX).toBeCloseTo(90, 5);
-    expect(result.geometry.viewportOffsetY).toBeCloseTo(160, 5); // 250 - 0 - 90
+    expect(result.geometry.viewportOffsetY).toBeCloseTo(160, 5); // 250 - 90
   });
 
   it('leaves offsets undefined when no pointer sample exists yet (legacy outer-dims fallback)', () => {
@@ -584,5 +584,34 @@ describe('normalizeToDip', () => {
     expect(mapped1_5!.y).toBeCloseTo(mapped1!.y, 5);
     expect(mapped1_5!.width).toBeCloseTo(mapped1!.width, 5);
     expect(mapped1_5!.height).toBeCloseTo(mapped1!.height, 5);
+  });
+
+  // Regression: a pointer sample taken before a browser-zoom change (cmd +/-)
+  // used to go stale — the tracker's clientX/clientY were in OLD-zoom layout
+  // px, but normalizeToDip multiplied them by the NEW zoom, producing a wrong
+  // offset until the next mousemove. The tracker now rescales clientX/clientY
+  // to current-zoom units itself (see rescalePointerClient in
+  // viewportTransform.ts) before sending the sample, so by the time it
+  // reaches normalizeToDip the contract is: clientX/clientY are already in
+  // current-zoom units. This proves the arithmetic for that contract.
+  it('computes the exact offset for a sample already rescaled to the new zoom (regression: post-zoom-change staleness)', () => {
+    // relScreenX 150, clientX 40 (already rescaled by the tracker) at zoom 1.25
+    // offset = relScreenX - clientX*1.25 = 150 - 50 = 100
+    const result = normalizeToDip(update, 1.25);
+    expect(result.geometry.viewportOffsetX).toBeCloseTo(100, 5);
+    // relScreenY 250, clientY 60 -> 250 - 75 = 175
+    expect(result.geometry.viewportOffsetY).toBeCloseTo(175, 5);
+  });
+
+  // Regression: sample.screenX used to be absolute, so moving the window
+  // without moving the mouse changed geometry.screenX but left the sample
+  // untouched, throwing off the offset. relScreenX/Y are window-relative and
+  // must not depend on geometry.screenX/Y at all.
+  it('is invariant to window moves — geometry.screenX/Y no longer feed the offset (regression: window-move staleness)', () => {
+    const movedGeometry: WindowGeometry = { ...withPointer, screenX: 500, screenY: 300 };
+    const before = normalizeToDip(update, 1.25);
+    const after = normalizeToDip({ rects: [fieldRect], geometry: movedGeometry }, 1.25);
+    expect(after.geometry.viewportOffsetX).toBeCloseTo(before.geometry.viewportOffsetX!, 5);
+    expect(after.geometry.viewportOffsetY).toBeCloseTo(before.geometry.viewportOffsetY!, 5);
   });
 });
