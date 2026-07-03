@@ -38,6 +38,10 @@ describe('isSensitiveField', () => {
     expect(isSensitiveField(attrs({ type: 'text', ariaLabel: 'Email address' }))).toBe(true);
   });
 
+  it('treats an empty type attribute as text for heuristic matching', () => {
+    expect(isSensitiveField(attrs({ type: '', name: 'username' }))).toBe(true);
+  });
+
   it('does not apply heuristics to non-text types', () => {
     expect(isSensitiveField(attrs({ type: 'search', name: 'user-search' }))).toBe(false);
     expect(isSensitiveField(attrs({ type: 'checkbox', name: 'login-remember' }))).toBe(false);
