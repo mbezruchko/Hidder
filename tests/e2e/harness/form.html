@@ -1,0 +1,29 @@
+<!doctype html>
+<html>
+  <head><meta charset="utf-8" /><title>HidderForm</title></head>
+  <body style="margin:0;background:#ffffff">
+    <input id="email" type="email"
+      style="position:fixed;left:100px;top:100px;width:300px;height:40px;border:none;background:#ffffff" />
+    <input id="password" type="password"
+      style="position:fixed;left:100px;top:200px;width:300px;height:40px;border:none;background:#ffffff" />
+    <input id="plain" type="text" name="comment"
+      style="position:fixed;left:100px;top:300px;width:300px;height:40px;border:none;background:#ffffff" />
+    <!--
+      Tab capture only emits a new video frame when the page repaints; a fully
+      static page can freeze the captured stream on a stale frame (masked or
+      not), which would make toggle assertions flaky for reasons unrelated to
+      masking logic. This tiny corner swatch forces a steady repaint cadence
+      so the pipeline always has fresh frames to react to. It sits far from
+      every sampled point (fields + far-corner check) so it cannot affect
+      pixel assertions.
+    -->
+    <div id="heartbeat" style="position:fixed;left:0;top:0;width:10px;height:10px;"></div>
+    <script>
+      const hb = document.getElementById('heartbeat');
+      (function tick() {
+        hb.style.background = Date.now() % 200 < 100 ? '#ffffff' : '#fefefe';
+        requestAnimationFrame(tick);
+      })();
+    </script>
+  </body>
+</html>

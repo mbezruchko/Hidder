@@ -1,0 +1,155 @@
+import { test, expect, chromium, type BrowserContext, type Page, type Worker } from '@playwright/test';
+import http from 'node:http';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DIST = path.resolve(__dirname, '../../dist');
+const HARNESS = path.join(__dirname, 'harness');
+const MASK_RGB: [number, number, number] = [95, 99, 104]; // #5f6368
+const WHITE: [number, number, number] = [255, 255, 255];
+
+let server: http.Server;
+let baseUrl: string;
+let context: BrowserContext;
+let background: Worker;
+
+function approx(actual: number[], expected: [number, number, number], tol = 12): boolean {
+  return expected.every((v, i) => Math.abs((actual[i] ?? 0) - v) <= tol);
+}
+
+test.beforeAll(async () => {
+  server = http.createServer((req, res) => {
+    const file = req.url === '/caller.html' ? 'caller.html' : 'form.html';
+    res.setHeader('content-type', 'text/html');
+    res.end(readFileSync(path.join(HARNESS, file)));
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const address = server.address();
+  if (typeof address === 'string' || address === null) throw new Error('no port');
+  baseUrl = `http://127.0.0.1:${address.port}`;
+
+  context = await chromium.launchPersistentContext('', {
+    headless: false,
+    args: [
+      `--disable-extensions-except=${DIST}`,
+      `--load-extension=${DIST}`,
+      '--auto-select-tab-capture-source-by-title=HidderForm',
+      '--auto-select-desktop-capture-source=HidderForm',
+    ],
+  });
+  background =
+    context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
+});
+
+test.afterAll(async () => {
+  await context?.close();
+  server?.close();
+});
+
+async function pixelAt(caller: Page, nx: number, ny: number): Promise<number[]> {
+  return caller.evaluate(
+    ([x, y]) => (window as never as { __pixel(nx: number, ny: number): number[] }).__pixel(x, y),
+    [nx, ny] as const,
+  );
+}
+
+test('masks sensitive fields in a tab share, leaves the rest untouched', async () => {
+  const form = await context.newPage();
+  await form.goto(`${baseUrl}/form.html`);
+
+  const caller = await context.newPage();
+  await caller.goto(`${baseUrl}/caller.html`);
+  await caller.click('#start');
+  await caller.waitForFunction(() => (window as never as { __frames?: number }).__frames! > 5);
+
+  const points = await form.evaluate(() => {
+    const center = (id: string) => {
+      const r = document.getElementById(id)!.getBoundingClientRect();
+      return {
+        nx: (r.x + r.width / 2) / window.innerWidth,
+        ny: (r.y + r.height / 2) / window.innerHeight,
+      };
+    };
+    return { email: center('email'), password: center('password'), plain: center('plain') };
+  });
+
+  await expect
+    .poll(async () => approx(await pixelAt(caller, points.email.nx, points.email.ny), MASK_RGB), {
+      timeout: 10_000,
+    })
+    .toBe(true);
+  expect(approx(await pixelAt(caller, points.password.nx, points.password.ny), MASK_RGB)).toBe(true);
+  // negative control: the plain comment field stays unmasked (white background)
+  expect(approx(await pixelAt(caller, points.plain.nx, points.plain.ny), WHITE)).toBe(true);
+  // far corner untouched
+  expect(approx(await pixelAt(caller, 0.95, 0.95), WHITE)).toBe(true);
+
+  await caller.close();
+  await form.close();
+});
+
+test('toggle off restores passthrough mid-share', async () => {
+  const form = await context.newPage();
+  await form.goto(`${baseUrl}/form.html`);
+  const caller = await context.newPage();
+  await caller.goto(`${baseUrl}/caller.html`);
+  await caller.click('#start');
+  await caller.waitForFunction(() => (window as never as { __frames?: number }).__frames! > 5);
+
+  const email = await form.evaluate(() => {
+    const r = document.getElementById('email')!.getBoundingClientRect();
+    return {
+      nx: (r.x + r.width / 2) / window.innerWidth,
+      ny: (r.y + r.height / 2) / window.innerHeight,
+    };
+  });
+
+  await expect
+    .poll(async () => approx(await pixelAt(caller, email.nx, email.ny), MASK_RGB), { timeout: 10_000 })
+    .toBe(true);
+
+  await background.evaluate(() => chrome.storage.local.set({ enabled: false }));
+  await expect
+    .poll(async () => approx(await pixelAt(caller, email.nx, email.ny), WHITE), { timeout: 10_000 })
+    .toBe(true);
+
+  await background.evaluate(() => chrome.storage.local.set({ enabled: true }));
+  await expect
+    .poll(async () => approx(await pixelAt(caller, email.nx, email.ny), MASK_RGB), { timeout: 10_000 })
+    .toBe(true);
+
+  await caller.close();
+  await form.close();
+});
+
+test('stopping the share tears the session down', async () => {
+  const form = await context.newPage();
+  await form.goto(`${baseUrl}/form.html`);
+  const caller = await context.newPage();
+  await caller.goto(`${baseUrl}/caller.html`);
+  await caller.click('#start');
+  await caller.waitForFunction(() => (window as never as { __frames?: number }).__frames! > 5);
+
+  await expect
+    .poll(() =>
+      background.evaluate(() =>
+        (globalThis as never as { __hidderDebug(): { sessions: number } }).__hidderDebug().sessions,
+      ),
+    )
+    .toBe(1);
+
+  await caller.evaluate(() => (window as never as { __track: MediaStreamTrack }).__track.stop());
+
+  await expect
+    .poll(() =>
+      background.evaluate(() =>
+        (globalThis as never as { __hidderDebug(): { sessions: number } }).__hidderDebug().sessions,
+      ),
+    )
+    .toBe(0);
+
+  await caller.close();
+  await form.close();
+});
