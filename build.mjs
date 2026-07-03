@@ -1,0 +1,29 @@
+import esbuild from 'esbuild';
+import { cpSync, mkdirSync } from 'node:fs';
+
+const watch = process.argv.includes('--watch');
+
+mkdirSync('dist', { recursive: true });
+cpSync('public/manifest.json', 'dist/manifest.json');
+cpSync('public/popup.html', 'dist/popup.html');
+
+const options = {
+  bundle: true,
+  format: 'iife',
+  target: 'chrome120',
+  outdir: 'dist',
+  entryPoints: {
+    background: 'src/background/index.ts',
+    tracker: 'src/tracker/index.ts',
+    interceptor: 'src/interceptor/index.ts',
+    popup: 'src/popup/popup.ts',
+  },
+  logLevel: 'info',
+};
+
+if (watch) {
+  const ctx = await esbuild.context(options);
+  await ctx.watch();
+} else {
+  await esbuild.build(options);
+}

@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "hidder",
+  "version": "0.1.0",
+  "description": "Hides email, login and password fields in browser screen sharing.",
+  "permissions": ["storage"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["tracker.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true
+    },
+    {
+      "matches": ["<all_urls>"],
+      "js": ["interceptor.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN"
+    }
+  ],
+  "action": { "default_popup": "popup.html" },
+  "web_accessible_resources": [
+    { "resources": ["maskWorker.js"], "matches": ["<all_urls>"] }
+  ]
+}
