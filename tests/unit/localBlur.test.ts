@@ -32,4 +32,17 @@ describe('local blur', () => {
     removeLocalBlur();
     expect((document.getElementById('a') as HTMLElement).style.filter).toBe('grayscale(1)');
   });
+
+  it('releases and restores fields detached from the DOM on re-apply', () => {
+    applyLocalBlur(document);
+    const a = document.getElementById('a') as HTMLElement;
+    a.remove();
+    applyLocalBlur(document); // prunes the detached element, restoring its filter
+    expect(a.style.filter).toBe('grayscale(1)');
+    document.body.appendChild(a);
+    applyLocalBlur(document); // re-tracks with the correct prior value
+    expect(a.style.filter).toContain('blur');
+    removeLocalBlur();
+    expect(a.style.filter).toBe('grayscale(1)');
+  });
 });
