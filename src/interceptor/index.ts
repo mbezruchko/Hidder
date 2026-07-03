@@ -1,1 +1,110 @@
-console.debug('[hidder] interceptor loaded');
+import {
+  BUS_SOURCE,
+  type BusEnvelope,
+  type DisplaySurface,
+  type IsolatedWorldMessage,
+  type MainWorldMessage,
+  type Rect,
+} from '../shared/messages';
+import { createMaskingPipeline } from './processor';
+
+const sessions = new Map<string, (rects: Rect[]) => void>();
+
+window.addEventListener('message', (e: MessageEvent) => {
+  if (e.source !== window) return;
+  const env = e.data as BusEnvelope | undefined;
+  if (!env || env.source !== BUS_SOURCE) return;
+  const payload = env.payload as IsolatedWorldMessage;
+  if (payload.kind === 'mask-rects') sessions.get(payload.sessionId)?.(payload.rects);
+});
+
+function post(payload: MainWorldMessage): void {
+  window.postMessage({ source: BUS_SOURCE, payload } satisfies BusEnvelope, '*');
+}
+
+function readCaptureHandle(track: MediaStreamTrack): string | null {
+  try {
+    return track.getCaptureHandle?.()?.handle ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Make the wrapped track look like the source to the page (Meet reads these). */
+function forwardTrackInterface(masked: MediaStreamTrack, src: MediaStreamTrack): void {
+  masked.getSettings = () => src.getSettings();
+  masked.getCapabilities = () => src.getCapabilities();
+  masked.getConstraints = () => src.getConstraints();
+  masked.applyConstraints = (c) => src.applyConstraints(c);
+  masked.getCaptureHandle = () => (src.getCaptureHandle ? src.getCaptureHandle() : null);
+  masked.contentHint = src.contentHint;
+}
+
+function wrapStream(stream: MediaStream): MediaStream {
+  const src = stream.getVideoTracks()[0];
+  if (!src) return stream;
+
+  const settings = src.getSettings();
+  const surface = (settings.displaySurface ?? 'monitor') as DisplaySurface;
+  const sessionId = crypto.randomUUID();
+
+  let rects: Rect[] = [];
+  const masked = createMaskingPipeline(src, () => rects);
+  sessions.set(sessionId, (r) => {
+    rects = r;
+  });
+
+  forwardTrackInterface(masked, src);
+
+  post({
+    kind: 'session-started',
+    sessionId,
+    surface,
+    frameWidth: settings.width ?? 0,
+    frameHeight: settings.height ?? 0,
+    captureHandle: readCaptureHandle(src),
+  });
+
+  src.addEventListener('capturehandlechange', () => {
+    post({ kind: 'capture-handle-changed', sessionId, captureHandle: readCaptureHandle(src) });
+  });
+
+  let ended = false;
+  const end = () => {
+    if (ended) return;
+    ended = true;
+    sessions.delete(sessionId);
+    post({ kind: 'session-ended', sessionId });
+  };
+  src.addEventListener('ended', end);
+
+  const originalStop = masked.stop.bind(masked);
+  masked.stop = () => {
+    src.stop();
+    originalStop();
+    end();
+  };
+
+  return new MediaStream([masked, ...stream.getAudioTracks()]);
+}
+
+const original = MediaDevices.prototype.getDisplayMedia;
+if (
+  typeof original === 'function' &&
+  typeof (window as { MediaStreamTrackProcessor?: unknown }).MediaStreamTrackProcessor === 'function'
+) {
+  MediaDevices.prototype.getDisplayMedia = async function (
+    this: MediaDevices,
+    ...args: Parameters<MediaDevices['getDisplayMedia']>
+  ): Promise<MediaStream> {
+    const stream = await original.apply(this, args);
+    try {
+      return wrapStream(stream);
+    } catch (err) {
+      console.warn('[hidder] masking unavailable, passing stream through:', err);
+      return stream;
+    }
+  };
+}
+
+export {};
