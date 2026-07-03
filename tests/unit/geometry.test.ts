@@ -1,0 +1,97 @@
+import { describe, it, expect } from 'vitest';
+import type { Rect, WindowGeometry } from '../../src/shared/messages';
+import {
+  padRect,
+  clampNormalized,
+  normalizeTabRect,
+  normalizeWindowRect,
+  normalizeMonitorRect,
+  windowMatchesFrame,
+  monitorMatchesFrame,
+} from '../../src/shared/geometry';
+
+const geometry: WindowGeometry = {
+  screenX: 500,
+  screenY: 300,
+  outerWidth: 1000,
+  outerHeight: 600,
+  innerWidth: 980,
+  innerHeight: 500,
+  screenWidth: 2000,
+  screenHeight: 1000,
+};
+// derived: sideOffset = (1000-980)/2 = 10, topOffset = 600-500 = 100
+
+const rect: Rect = { x: 100, y: 50, width: 200, height: 30 };
+
+function close(actual: Rect | null, expected: Rect) {
+  expect(actual).not.toBeNull();
+  expect(actual!.x).toBeCloseTo(expected.x, 5);
+  expect(actual!.y).toBeCloseTo(expected.y, 5);
+  expect(actual!.width).toBeCloseTo(expected.width, 5);
+  expect(actual!.height).toBeCloseTo(expected.height, 5);
+}
+
+describe('padRect', () => {
+  it('expands symmetrically', () => {
+    expect(padRect(rect, 4)).toEqual({ x: 96, y: 46, width: 208, height: 38 });
+  });
+});
+
+describe('clampNormalized', () => {
+  it('passes through in-bounds rects', () => {
+    close(clampNormalized({ x: 0.1, y: 0.2, width: 0.3, height: 0.4 }), {
+      x: 0.1, y: 0.2, width: 0.3, height: 0.4,
+    });
+  });
+  it('clips partially out-of-bounds rects', () => {
+    close(clampNormalized({ x: -0.1, y: 0.9, width: 0.3, height: 0.3 }), {
+      x: 0, y: 0.9, width: 0.2, height: 0.1,
+    });
+  });
+  it('drops fully out-of-bounds rects', () => {
+    expect(clampNormalized({ x: 1.1, y: 0, width: 0.2, height: 0.2 })).toBeNull();
+    expect(clampNormalized({ x: -0.5, y: 0, width: 0.2, height: 0.2 })).toBeNull();
+  });
+});
+
+describe('normalizeTabRect', () => {
+  it('scales by the viewport', () => {
+    close(normalizeTabRect(rect, geometry), {
+      x: 100 / 980, y: 50 / 500, width: 200 / 980, height: 30 / 500,
+    });
+  });
+});
+
+describe('normalizeWindowRect', () => {
+  it('offsets by browser chrome and scales by the outer window', () => {
+    close(normalizeWindowRect(rect, geometry), {
+      x: (100 + 10) / 1000, y: (50 + 100) / 600, width: 200 / 1000, height: 30 / 600,
+    });
+  });
+});
+
+describe('normalizeMonitorRect', () => {
+  it('offsets by window position and chrome, scales by the screen', () => {
+    close(normalizeMonitorRect(rect, geometry), {
+      x: (500 + 10 + 100) / 2000, y: (300 + 100 + 50) / 1000, width: 200 / 2000, height: 30 / 1000,
+    });
+  });
+  it('drops rects landing outside the screen', () => {
+    const farRight: Rect = { x: 5000, y: 50, width: 200, height: 30 };
+    expect(normalizeMonitorRect(farRight, geometry)).toBeNull();
+  });
+});
+
+describe('frame matching', () => {
+  it('windowMatchesFrame accepts equal aspect ratios at any scale', () => {
+    // outer 1000x600 → aspect 5:3; frame 1500x900 same aspect
+    expect(windowMatchesFrame(geometry, 1500, 900)).toBe(true);
+    expect(windowMatchesFrame(geometry, 1280, 720)).toBe(false);
+  });
+  it('monitorMatchesFrame accepts equal aspect ratios at any scale', () => {
+    // screen 2000x1000 → aspect 2:1
+    expect(monitorMatchesFrame(geometry, 1000, 500)).toBe(true);
+    expect(monitorMatchesFrame(geometry, 1000, 600)).toBe(false);
+  });
+});
