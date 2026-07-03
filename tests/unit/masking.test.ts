@@ -207,6 +207,52 @@ describe('decideMasking', () => {
       expect(d.maskRects).toEqual([]);
       expect(d.blurTabIds).toEqual([1, 2]);
     });
+
+    it('drops occlusion in the monitor-fallback path too (native screen capture)', () => {
+      const geometryAFallback: WindowGeometry = {
+        screenX: 0,
+        screenY: 0,
+        outerWidth: 2400,
+        outerHeight: 1300,
+        innerWidth: 2400,
+        innerHeight: 1200,
+        screenWidth: 2560,
+        screenHeight: 1440,
+      };
+      const geometryBFallback: WindowGeometry = {
+        screenX: 100,
+        screenY: 100,
+        outerWidth: 500,
+        outerHeight: 400,
+        innerWidth: 500,
+        innerHeight: 400,
+        screenWidth: 2560,
+        screenHeight: 1440,
+      };
+      const d = decideMasking(
+        session({ surface: 'window', frameWidth: 2560, frameHeight: 1440 }),
+        [
+          tracker({
+            tabId: 1,
+            geometry: geometryAFallback,
+            focused: true,
+            rects: [{ x: 50, y: 50, width: 100, height: 30 }],
+          }),
+          tracker({
+            tabId: 2,
+            geometry: geometryBFallback,
+            focused: false,
+            rects: [{ x: 50, y: 50, width: 50, height: 20 }],
+          }),
+        ],
+        true,
+      );
+      expect(d.blurTabIds).toEqual([]);
+      expect(d.maskRects).toHaveLength(1);
+      expect(d.debug.trackers.find((t) => t.tabId === 2)!.outcome).toBe(
+        'skipped:occluded-by-focused-window',
+      );
+    });
   });
 
   describe('monitor surface', () => {
@@ -262,11 +308,14 @@ describe('decideMasking', () => {
     });
 
     it('keeps masking when another tracker keeps the browser focused', () => {
+      // tracker 2's window is placed away from tracker 1's field (screenX 1500)
+      // so this exercises only the global browserFocused flag, not the
+      // focused-window occlusion rule covered below.
       const d = decideMasking(
         session({ surface: 'monitor', frameWidth: 2000, frameHeight: 1000 }),
         [
           tracker({ tabId: 1, focused: false }),
-          tracker({ tabId: 2, rects: [], focused: true }),
+          tracker({ tabId: 2, rects: [], focused: true, geometry: { ...geometry, screenX: 1500 } }),
         ],
         true,
       );
@@ -285,6 +334,143 @@ describe('decideMasking', () => {
       // side=0, top=100 (chrome offsets); x=(100-34)/2000, y=(100+100-34)/1000
       expect(d.maskRects[0]!.x).toBeCloseTo((100 - 34) / 2000, 5);
       expect(d.maskRects[0]!.y).toBeCloseTo((100 + 100 - 34) / 1000, 5);
+    });
+
+    describe('occlusion by the focused window', () => {
+      it('drops a non-focused tracker whose rects land fully inside the focused window bounds', () => {
+        const focusedGeometry: WindowGeometry = {
+          screenX: 0,
+          screenY: 0,
+          outerWidth: 2560,
+          outerHeight: 1440,
+          innerWidth: 2560,
+          innerHeight: 1440,
+          screenWidth: 2560,
+          screenHeight: 1440,
+        };
+        const occludedGeometry: WindowGeometry = {
+          screenX: 200,
+          screenY: 200,
+          outerWidth: 800,
+          outerHeight: 600,
+          innerWidth: 800,
+          innerHeight: 600,
+          screenWidth: 2560,
+          screenHeight: 1440,
+        };
+        const d = decideMasking(
+          session({ surface: 'monitor', frameWidth: 2560, frameHeight: 1440 }),
+          [
+            tracker({
+              tabId: 1,
+              geometry: focusedGeometry,
+              focused: true,
+              rects: [{ x: 50, y: 50, width: 100, height: 30 }],
+            }),
+            tracker({
+              tabId: 2,
+              geometry: occludedGeometry,
+              focused: false,
+              rects: [{ x: 100, y: 100, width: 50, height: 20 }],
+            }),
+          ],
+          true,
+        );
+        expect(d.blurTabIds).toEqual([]);
+        expect(d.maskRects).toHaveLength(1); // only tracker 1's rect
+        expect(d.debug.trackers.find((t) => t.tabId === 2)!.outcome).toBe(
+          'skipped:occluded-by-focused-window',
+        );
+      });
+
+      it('masks both trackers when windows sit side by side (rects outside the focused bounds)', () => {
+        const geometryA: WindowGeometry = {
+          screenX: 0,
+          screenY: 0,
+          outerWidth: 1280,
+          outerHeight: 1440,
+          innerWidth: 1280,
+          innerHeight: 1440,
+          screenWidth: 2560,
+          screenHeight: 1440,
+        };
+        const geometryB: WindowGeometry = {
+          screenX: 1300,
+          screenY: 0,
+          outerWidth: 1200,
+          outerHeight: 1440,
+          innerWidth: 1200,
+          innerHeight: 1440,
+          screenWidth: 2560,
+          screenHeight: 1440,
+        };
+        const d = decideMasking(
+          session({ surface: 'monitor', frameWidth: 2560, frameHeight: 1440 }),
+          [
+            tracker({
+              tabId: 1,
+              geometry: geometryA,
+              focused: true,
+              rects: [{ x: 50, y: 50, width: 100, height: 30 }],
+            }),
+            tracker({
+              tabId: 2,
+              geometry: geometryB,
+              focused: false,
+              rects: [{ x: 50, y: 50, width: 100, height: 30 }],
+            }),
+          ],
+          true,
+        );
+        expect(d.blurTabIds).toEqual([]);
+        expect(d.maskRects).toHaveLength(2);
+        expect(d.debug.trackers.find((t) => t.tabId === 2)!.outcome).toBe('masked:1');
+      });
+
+      it('keeps a rect whole when it straddles the focused window edge (fail-safe)', () => {
+        const geometryA: WindowGeometry = {
+          screenX: 0,
+          screenY: 0,
+          outerWidth: 1280,
+          outerHeight: 1440,
+          innerWidth: 1280,
+          innerHeight: 1440,
+          screenWidth: 2560,
+          screenHeight: 1440,
+        };
+        const geometryB: WindowGeometry = {
+          screenX: 1150,
+          screenY: 0,
+          outerWidth: 1400,
+          outerHeight: 1440,
+          innerWidth: 1400,
+          innerHeight: 1440,
+          screenWidth: 2560,
+          screenHeight: 1440,
+        };
+        const d = decideMasking(
+          session({ surface: 'monitor', frameWidth: 2560, frameHeight: 1440 }),
+          [
+            tracker({
+              tabId: 1,
+              geometry: geometryA,
+              focused: true,
+              rects: [{ x: 50, y: 50, width: 100, height: 30 }],
+            }),
+            tracker({
+              tabId: 2,
+              geometry: geometryB,
+              focused: false,
+              // absolute x spans 1150+100=1250 to 1450, straddling A's right edge at 1280
+              rects: [{ x: 100, y: 50, width: 200, height: 30 }],
+            }),
+          ],
+          true,
+        );
+        expect(d.blurTabIds).toEqual([]);
+        expect(d.maskRects).toHaveLength(2);
+        expect(d.debug.trackers.find((t) => t.tabId === 2)!.outcome).toBe('masked:1');
+      });
     });
   });
 });

@@ -8,6 +8,8 @@ import {
   normalizeMonitorRect,
   windowMatchesFrame,
   monitorMatchesFrame,
+  absoluteScreenRect,
+  rectFullyInside,
 } from '../../src/shared/geometry';
 
 const geometry: WindowGeometry = {
@@ -181,5 +183,58 @@ describe('calibrated window matching (estimated dims)', () => {
       width: 200 / 1600,
       height: 30 / 975,
     });
+  });
+});
+
+describe('absoluteScreenRect', () => {
+  it('maps a viewport rect to absolute screen CSS px using legacy chrome offsets', () => {
+    // sideOffset = 10, topOffset = 100 (derived from `geometry` above)
+    expect(absoluteScreenRect(rect, geometry)).toEqual({
+      x: 500 + 10 + 100,
+      y: 300 + 100 + 50,
+      width: 200,
+      height: 30,
+    });
+  });
+
+  it('maps a viewport rect to absolute screen CSS px using calibrated viewportOffsets', () => {
+    const calibrated: WindowGeometry = {
+      screenX: 700,
+      screenY: 400,
+      outerWidth: 2580,
+      outerHeight: 1440,
+      innerWidth: 2560,
+      innerHeight: 1340,
+      screenWidth: 2560,
+      screenHeight: 1440,
+      viewportOffsetX: 5,
+      viewportOffsetY: 62,
+    };
+    expect(absoluteScreenRect(rect, calibrated)).toEqual({
+      x: 700 + 5 + 100,
+      y: 400 + 62 + 50,
+      width: 200,
+      height: 30,
+    });
+  });
+});
+
+describe('rectFullyInside', () => {
+  const outer: Rect = { x: 100, y: 100, width: 200, height: 100 };
+
+  it('is true when inner is strictly inside outer', () => {
+    expect(rectFullyInside({ x: 150, y: 120, width: 50, height: 30 }, outer)).toBe(true);
+  });
+
+  it('is true (inclusive) when inner edges exactly coincide with outer edges', () => {
+    expect(rectFullyInside({ x: 100, y: 100, width: 200, height: 100 }, outer)).toBe(true);
+  });
+
+  it('is false when inner partially overlaps outer (straddles an edge)', () => {
+    expect(rectFullyInside({ x: 250, y: 120, width: 100, height: 30 }, outer)).toBe(false);
+  });
+
+  it('is false when inner is fully outside outer', () => {
+    expect(rectFullyInside({ x: 500, y: 500, width: 20, height: 20 }, outer)).toBe(false);
   });
 });

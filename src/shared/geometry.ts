@@ -98,6 +98,28 @@ export function normalizeMonitorRect(r: Rect, g: WindowGeometry): Rect | null {
   });
 }
 
+/** Viewport rect -> absolute screen CSS px (unnormalized), e.g. to test
+ * containment against another window's on-screen bounds. */
+export function absoluteScreenRect(r: Rect, g: WindowGeometry): Rect {
+  const { side, top } = chromeOffsets(g);
+  return {
+    x: g.screenX + side + r.x,
+    y: g.screenY + top + r.y,
+    width: r.width,
+    height: r.height,
+  };
+}
+
+/** Whether `inner` lies fully inside (or exactly on the edges of) `outer`. */
+export function rectFullyInside(inner: Rect, outer: Rect): boolean {
+  return (
+    inner.x >= outer.x &&
+    inner.y >= outer.y &&
+    inner.x + inner.width <= outer.x + outer.width &&
+    inner.y + inner.height <= outer.y + outer.height
+  );
+}
+
 function aspectClose(a: number, b: number): boolean {
   return Math.abs(a - b) / b <= ASPECT_TOLERANCE;
 }
