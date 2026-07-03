@@ -16,6 +16,8 @@ export interface TrackerState {
   rects: Rect[];
   geometry: WindowGeometry | null;
   focused: boolean;
+  /** Extra mask padding (CSS px) covering displacement since the previous update. */
+  motionPad: number;
 }
 
 export interface SessionState {
@@ -37,8 +39,33 @@ type Normalizer = (r: Rect, g: WindowGeometry) => Rect | null;
 function mapRects(t: TrackerState, normalize: Normalizer): Rect[] {
   if (!t.geometry) return [];
   return t.rects
-    .map((r) => normalize(padRect(r, MASK_PADDING_CSS), t.geometry!))
+    .map((r) => normalize(padRect(r, MASK_PADDING_CSS + t.motionPad), t.geometry!))
     .filter((r): r is Rect => r !== null);
+}
+
+/** Extra mask padding (CSS px) covering displacement since the previous update. */
+export function computeMotionPad(
+  prev: { rects: Rect[]; geometry: WindowGeometry | null } | null,
+  next: { rects: Rect[]; geometry: WindowGeometry },
+): number {
+  if (!prev || !prev.geometry) return 0;
+
+  // Rects are only comparable index-by-index; a count change (field
+  // appeared/disappeared) means we can't attribute displacement per-rect, so
+  // fall back to a conservative fixed pad rather than guessing.
+  if (prev.rects.length !== next.rects.length) return 32;
+
+  let delta = Math.max(
+    Math.abs(next.geometry.screenX - prev.geometry.screenX),
+    Math.abs(next.geometry.screenY - prev.geometry.screenY),
+  );
+  for (let i = 0; i < next.rects.length; i++) {
+    const a = prev.rects[i]!;
+    const b = next.rects[i]!;
+    delta = Math.max(delta, Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+  }
+
+  return Math.min(64, Math.round(delta * 2));
 }
 
 type MonitorMapResult = { rects: Rect[] } | { blurred: true; reason: 'aspect-mismatch' | 'rects-out-of-frame' };

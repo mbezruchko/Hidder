@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { Rect, WindowGeometry } from '../../src/shared/messages';
 import {
+  computeMotionPad,
   decideMasking,
   type SessionState,
   type TrackerState,
@@ -27,6 +28,7 @@ function tracker(partial: Partial<TrackerState>): TrackerState {
     rects: [fieldRect],
     geometry,
     focused: true,
+    motionPad: 0,
     ...partial,
   };
 }
@@ -271,5 +273,69 @@ describe('decideMasking', () => {
       expect(d.blurTabIds).toEqual([]);
       expect(d.maskRects).toHaveLength(1);
     });
+
+    it('inflates mask padding by motionPad on top of the base 4px padding', () => {
+      // screen 2000x1000 aspect 2:1, frame 2000x1000; motionPad 30 → total pad 34
+      const d = decideMasking(
+        session({ surface: 'monitor', frameWidth: 2000, frameHeight: 1000 }),
+        [tracker({ motionPad: 30 })],
+        true,
+      );
+      expect(d.maskRects).toHaveLength(1);
+      // side=0, top=100 (chrome offsets); x=(100-34)/2000, y=(100+100-34)/1000
+      expect(d.maskRects[0]!.x).toBeCloseTo((100 - 34) / 2000, 5);
+      expect(d.maskRects[0]!.y).toBeCloseTo((100 + 100 - 34) / 1000, 5);
+    });
+  });
+});
+
+describe('computeMotionPad', () => {
+  it('returns 0 when there is no previous state', () => {
+    expect(computeMotionPad(null, { rects: [fieldRect], geometry })).toBe(0);
+  });
+
+  it('returns 0 when nothing moved', () => {
+    expect(
+      computeMotionPad({ rects: [fieldRect], geometry }, { rects: [fieldRect], geometry }),
+    ).toBe(0);
+  });
+
+  it('doubles a screenX displacement', () => {
+    const next: WindowGeometry = { ...geometry, screenX: geometry.screenX + 20 };
+    expect(
+      computeMotionPad({ rects: [fieldRect], geometry }, { rects: [fieldRect], geometry: next }),
+    ).toBe(40);
+  });
+
+  it('doubles a screenY displacement', () => {
+    const next: WindowGeometry = { ...geometry, screenY: geometry.screenY + 20 };
+    expect(
+      computeMotionPad({ rects: [fieldRect], geometry }, { rects: [fieldRect], geometry: next }),
+    ).toBe(40);
+  });
+
+  it('uses the larger of screen delta and rect corner delta', () => {
+    // rect x delta 10, screen delta 3 → max is 10 → doubled to 20
+    const next: WindowGeometry = { ...geometry, screenX: geometry.screenX + 3 };
+    const nextRect: Rect = { ...fieldRect, x: fieldRect.x + 10 };
+    expect(
+      computeMotionPad({ rects: [fieldRect], geometry }, { rects: [nextRect], geometry: next }),
+    ).toBe(20);
+  });
+
+  it('caps the result at 64', () => {
+    const next: WindowGeometry = { ...geometry, screenX: geometry.screenX + 100 };
+    expect(
+      computeMotionPad({ rects: [fieldRect], geometry }, { rects: [fieldRect], geometry: next }),
+    ).toBe(64);
+  });
+
+  it('falls back to a conservative 32 when rect counts mismatch', () => {
+    expect(
+      computeMotionPad(
+        { rects: [fieldRect], geometry },
+        { rects: [fieldRect, fieldRect], geometry },
+      ),
+    ).toBe(32);
   });
 });
