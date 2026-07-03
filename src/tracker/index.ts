@@ -55,6 +55,13 @@ let tracking = false;
 let localBlurOn = false;
 let blurIframesFlag = false; // only meaningful for cross-origin iframes
 let pollTimer: number | undefined;
+// rAF-rate sampling while tracking is active in the top frame: window drags
+// and scrolls fire no JS event, so the only way to catch the resulting
+// position change before the next paint is to sample every frame. poll() is
+// diff-gated (see below), so idle frames send nothing — this only shortens
+// the detection latency for actual motion. Doesn't tick in hidden tabs, so
+// the 100ms setInterval below remains the backstop for tab-capture shares.
+let rafHandle: number | undefined;
 let lastSent = '';
 // Pointer-event calibration of the viewport origin relative to the window
 // origin (see snapshotGeometry / chromeOffsets in shared/geometry.ts).
@@ -126,6 +133,12 @@ function poll(): void {
   send(update);
 }
 
+function rafLoop(): void {
+  if (!tracking) return;
+  poll();
+  rafHandle = window.requestAnimationFrame(rafLoop);
+}
+
 function startTracking(blurIframes: boolean): void {
   if (!topFrame) {
     // React to the flag even if tracking is already active (e.g. the toggle
@@ -144,6 +157,7 @@ function startTracking(blurIframes: boolean): void {
   tracking = true;
   lastSent = '';
   pollTimer = window.setInterval(poll, topFrame ? POLL_MS : IFRAME_POLL_MS);
+  if (topFrame) rafHandle = window.requestAnimationFrame(rafLoop);
   poll();
 }
 
@@ -151,6 +165,8 @@ function stopTracking(): void {
   tracking = false;
   if (pollTimer !== undefined) window.clearInterval(pollTimer);
   pollTimer = undefined;
+  if (rafHandle !== undefined) window.cancelAnimationFrame(rafHandle);
+  rafHandle = undefined;
   localBlurOn = false;
   removeLocalBlur();
 }

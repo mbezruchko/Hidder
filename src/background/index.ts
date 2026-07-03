@@ -6,7 +6,7 @@ import {
   type StatusRequest,
   type StatusResponse,
 } from '../shared/messages';
-import { decideMasking, type SessionState, type TrackerState } from './masking';
+import { computeMotionPad, decideMasking, type SessionState, type TrackerState } from './masking';
 
 interface Conn {
   port: chrome.runtime.Port;
@@ -90,12 +90,17 @@ function handleMessage(conn: Conn, msg: PortToBackground): void {
           // and failing toward "focused" keeps masks (protective) rather than
           // dropping them (which would be the wrong failure direction).
           focused: true,
+          motionPad: 0,
         };
       }
       if (sessions.size > 0) sendTo(conn, { kind: 'tracking-start', blurIframes: enabled });
       break;
     case 'fields-update':
       if (conn.state) {
+        const prev = conn.state.geometry
+          ? { rects: conn.state.rects, geometry: conn.state.geometry }
+          : null;
+        conn.state.motionPad = computeMotionPad(prev, { rects: msg.rects, geometry: msg.geometry });
         conn.state.rects = msg.rects;
         conn.state.geometry = msg.geometry;
         conn.state.visible = msg.visible;
