@@ -103,17 +103,26 @@ test('masks fields when page CSP blocks blob workers (main-thread fallback)', as
   await caller.click('#start');
   await caller.waitForFunction(() => (window as never as { __frames?: number }).__frames! > 5);
 
-  const email = await form.evaluate(() => {
-    const r = document.getElementById('email')!.getBoundingClientRect();
-    return {
-      nx: (r.x + r.width / 2) / window.innerWidth,
-      ny: (r.y + r.height / 2) / window.innerHeight,
+  const points = await form.evaluate(() => {
+    const center = (id: string) => {
+      const r = document.getElementById(id)!.getBoundingClientRect();
+      return {
+        nx: (r.x + r.width / 2) / window.innerWidth,
+        ny: (r.y + r.height / 2) / window.innerHeight,
+      };
     };
+    return { email: center('email'), plain: center('plain') };
   });
 
   await expect
-    .poll(async () => approx(await pixelAt(caller, email.nx, email.ny), MASK_RGB), { timeout: 10_000 })
+    .poll(async () => approx(await pixelAt(caller, points.email.nx, points.email.ny), MASK_RGB), {
+      timeout: 10_000,
+    })
     .toBe(true);
+  // negative controls: a full-frame paint must not pass — the plain comment
+  // field stays unmasked (white background) and the far corner is untouched
+  expect(approx(await pixelAt(caller, points.plain.nx, points.plain.ny), WHITE)).toBe(true);
+  expect(approx(await pixelAt(caller, 0.95, 0.95), WHITE)).toBe(true);
 
   await caller.close();
   await form.close();

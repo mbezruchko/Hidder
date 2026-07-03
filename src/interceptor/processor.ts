@@ -73,8 +73,19 @@ export function createMaskingPipeline(
       // then an error means "worker unavailable" and processing falls back to
       // the main thread with the streams still usable here.
       let mode: 'probing' | 'worker' | 'fallback' = 'probing';
+      // Bound the probe: if neither 'ready' nor an error ever arrives (e.g.
+      // the page shims Worker and swallows blob workers), fall back rather
+      // than leave the generator producing zero frames forever. A late
+      // 'ready' is ignored via the mode guard — no double-pipe possible.
+      const probeTimer = setTimeout(() => {
+        if (mode !== 'probing') return;
+        mode = 'fallback';
+        worker.terminate();
+        runOnMainThread();
+      }, 2000);
       worker.onerror = () => {
         if (mode === 'probing') {
+          clearTimeout(probeTimer);
           mode = 'fallback';
           worker.terminate();
           runOnMainThread();
@@ -87,6 +98,7 @@ export function createMaskingPipeline(
       worker.onmessage = (e: MessageEvent) => {
         const kind = (e.data as { kind?: string } | null)?.kind;
         if (kind === 'ready' && mode === 'probing') {
+          clearTimeout(probeTimer);
           mode = 'worker';
           worker.postMessage(
             { kind: 'pipe', readable: processor.readable, writable: generator.writable },
