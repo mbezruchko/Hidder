@@ -10,12 +10,18 @@ import { createMaskingPipeline } from './processor';
 
 const sessions = new Map<string, (rects: Rect[]) => void>();
 
+let workerSource: string | null = null;
+
 window.addEventListener('message', (e: MessageEvent) => {
   if (e.source !== window) return;
   const env = e.data as BusEnvelope | undefined;
   if (!env || env.source !== BUS_SOURCE) return;
   const payload = env.payload as IsolatedWorldMessage;
-  if (payload.kind === 'mask-rects') sessions.get(payload.sessionId)?.(payload.rects);
+  if (payload.kind === 'mask-rects') {
+    sessions.get(payload.sessionId)?.(payload.rects);
+  } else if (payload.kind === 'worker-source') {
+    workerSource = payload.code;
+  }
 });
 
 function post(payload: MainWorldMessage): void {
@@ -56,17 +62,14 @@ function wrapStream(stream: MediaStream): MediaStream {
     post({ kind: 'session-ended', sessionId });
   };
 
-  let rects: Rect[] = [];
   let bailed = false;
-  const masked = createMaskingPipeline(src, () => rects, () => {
+  const { track: masked, setRects } = createMaskingPipeline(src, workerSource, () => {
     if (bailed) return;
     src.stop();
     end();
   });
   const nativeMaskedStop = masked.stop.bind(masked);
-  sessions.set(sessionId, (r) => {
-    rects = r;
-  });
+  sessions.set(sessionId, setRects);
 
   try {
     forwardTrackInterface(masked, src);

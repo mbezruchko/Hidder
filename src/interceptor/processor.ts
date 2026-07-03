@@ -43,13 +43,37 @@ export function maskTransformer(getRects: () => Rect[]): Transformer<VideoFrame,
 
 export function createMaskingPipeline(
   src: MediaStreamVideoTrack,
-  getRects: () => Rect[],
+  workerSource?: string | null,
   onError?: () => void,
-): MediaStreamVideoTrack {
+): { track: MediaStreamVideoTrack; setRects: (r: Rect[]) => void } {
   const processor = new MediaStreamTrackProcessor({ track: src });
   const generator = new MediaStreamTrackGenerator({ kind: 'video' });
+
+  if (workerSource) {
+    try {
+      const url = URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' }));
+      const worker = new Worker(url);
+      URL.revokeObjectURL(url);
+      // mid-stream pipeline failure inside the worker: nobody consumes frames
+      // anymore. Stop the source so the page's generator track ends cleanly.
+      worker.onerror = () => onError?.();
+      worker.postMessage(
+        { kind: 'pipe', readable: processor.readable, writable: generator.writable },
+        [processor.readable, generator.writable] as unknown as Transferable[],
+      );
+      src.addEventListener('ended', () => worker.terminate());
+      return {
+        track: generator as unknown as MediaStreamVideoTrack,
+        setRects: (r) => worker.postMessage({ kind: 'rects', rects: r }),
+      };
+    } catch {
+      // CSP blocked the blob worker — fall back to main-thread processing
+    }
+  }
+
+  let rects: Rect[] = [];
   processor.readable
-    .pipeThrough(new TransformStream(maskTransformer(getRects)))
+    .pipeThrough(new TransformStream(maskTransformer(() => rects)))
     .pipeTo(generator.writable)
     .catch(() => {
       // mid-stream pipeline failure: nobody consumes frames anymore.
@@ -57,5 +81,10 @@ export function createMaskingPipeline(
       // unmasked capture keeps running without a consumer.
       onError?.();
     });
-  return generator as unknown as MediaStreamVideoTrack;
+  return {
+    track: generator as unknown as MediaStreamVideoTrack,
+    setRects: (r) => {
+      rects = r;
+    },
+  };
 }
