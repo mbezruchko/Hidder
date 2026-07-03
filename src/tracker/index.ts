@@ -36,6 +36,10 @@ let localBlurOn = false;
 let pollTimer: number | undefined;
 let lastSent = '';
 const pendingMainMessages: MainWorldMessage[] = [];
+// Cache of live 'session-started' payloads, keyed by sessionId. The capturing
+// tab's bridge sees every session-lifecycle message, so it can re-announce
+// sessions to the background after a service-worker restart wipes its memory.
+const sessionCache = new Map<string, MainWorldMessage>();
 
 function snapshotGeometry(): WindowGeometry {
   return {
@@ -131,6 +135,7 @@ function connect(): void {
     window.setTimeout(connect, RECONNECT_MS);
   });
   send({ kind: 'tracker-hello', captureHandle, topFrame });
+  for (const s of sessionCache.values()) send(s);
   lastSent = ''; // re-announce state after reconnect
   while (pendingMainMessages.length > 0) send(pendingMainMessages.shift()!);
   if (tracking && topFrame) poll();
@@ -148,6 +153,14 @@ window.addEventListener('message', (e: MessageEvent) => {
     payload.kind !== 'session-ended'
   ) {
     return; // ignore our own isolated->MAIN messages echoing back
+  }
+  if (payload.kind === 'session-started') {
+    sessionCache.set(payload.sessionId, payload);
+  } else if (payload.kind === 'capture-handle-changed') {
+    const c = sessionCache.get(payload.sessionId);
+    if (c && c.kind === 'session-started') c.captureHandle = payload.captureHandle;
+  } else if (payload.kind === 'session-ended') {
+    sessionCache.delete(payload.sessionId);
   }
   if (port) send(payload);
   else pendingMainMessages.push(payload);
