@@ -22,6 +22,11 @@ export interface WindowGeometry {
   innerHeight: number;
   screenWidth: number;
   screenHeight: number;
+  /** Viewport origin relative to the window origin (CSS px), measured from
+   *  pointer events (screenX−clientX−window.screenX). Undefined until the
+   *  user first moves the mouse in this document. */
+  viewportOffsetX?: number;
+  viewportOffsetY?: number;
 }
 
 // ---- window.postMessage bus between MAIN world and isolated world ----
