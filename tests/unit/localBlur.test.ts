@@ -55,4 +55,15 @@ describe('local blur', () => {
     removeLocalBlur();
     expect(a.style.filter).toBe('grayscale(1)'); // prior value survived the re-apply
   });
+
+  it('recurses into same-origin iframes and restores them on remove', () => {
+    document.body.innerHTML += `<iframe id="f"></iframe>`;
+    const iframe = document.getElementById('f') as HTMLIFrameElement;
+    const idoc = iframe.contentDocument!;
+    idoc.body.innerHTML = `<input id="p" type="password" style="filter: grayscale(1)">`;
+    applyLocalBlur(document);
+    expect((idoc.getElementById('p') as HTMLElement).style.filter).toContain('blur');
+    removeLocalBlur();
+    expect((idoc.getElementById('p') as HTMLElement).style.filter).toBe('grayscale(1)');
+  });
 });
