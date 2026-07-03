@@ -1,1 +1,161 @@
-console.debug('[hidder] tracker loaded');
+import {
+  BUS_SOURCE,
+  PORT_NAME,
+  type BusEnvelope,
+  type MainWorldMessage,
+  type PortFromBackground,
+  type PortToBackground,
+  type Rect,
+  type WindowGeometry,
+} from '../shared/messages';
+import { collectFieldRects } from './scanner';
+import { applyLocalBlur, removeLocalBlur } from './localBlur';
+
+const topFrame = window === window.top;
+const POLL_MS = 100;
+const IFRAME_POLL_MS = 500;
+const RECONNECT_MS = 1000;
+
+let captureHandle: string | null = null;
+if (topFrame) {
+  try {
+    captureHandle = crypto.randomUUID();
+    navigator.mediaDevices.setCaptureHandleConfig({
+      handle: captureHandle,
+      exposeOrigin: false,
+      permittedOrigins: ['*'],
+    });
+  } catch {
+    captureHandle = null; // API unavailable — background falls back to local blur
+  }
+}
+
+let port: chrome.runtime.Port | null = null;
+let tracking = false;
+let localBlurOn = false;
+let pollTimer: number | undefined;
+let lastSent = '';
+const pendingMainMessages: MainWorldMessage[] = [];
+
+function snapshotGeometry(): WindowGeometry {
+  return {
+    screenX: window.screenX,
+    screenY: window.screenY,
+    outerWidth: window.outerWidth,
+    outerHeight: window.outerHeight,
+    innerWidth: window.innerWidth,
+    innerHeight: window.innerHeight,
+    screenWidth: window.screen.width,
+    screenHeight: window.screen.height,
+  };
+}
+
+function send(msg: PortToBackground): void {
+  try {
+    port?.postMessage(msg);
+  } catch {
+    // port died between checks; onDisconnect will reconnect
+  }
+}
+
+function poll(): void {
+  if (!topFrame) {
+    // iframe self-protection: keep newly added fields blurred while tracking
+    if (localBlurOn) applyLocalBlur(document);
+    return;
+  }
+  const update = {
+    kind: 'fields-update' as const,
+    rects: collectFieldRects(document),
+    geometry: snapshotGeometry(),
+    visible: document.visibilityState === 'visible',
+  };
+  const key = JSON.stringify(update);
+  if (key === lastSent) return;
+  lastSent = key;
+  send(update);
+  if (localBlurOn) applyLocalBlur(document); // keep newly added fields covered
+}
+
+function startTracking(): void {
+  if (tracking) return;
+  tracking = true;
+  lastSent = '';
+  if (!topFrame) {
+    localBlurOn = true;
+    applyLocalBlur(document);
+  }
+  pollTimer = window.setInterval(poll, topFrame ? POLL_MS : IFRAME_POLL_MS);
+  poll();
+}
+
+function stopTracking(): void {
+  tracking = false;
+  if (pollTimer !== undefined) window.clearInterval(pollTimer);
+  pollTimer = undefined;
+  localBlurOn = false;
+  removeLocalBlur();
+}
+
+function handlePortMessage(msg: PortFromBackground): void {
+  switch (msg.kind) {
+    case 'tracking-start':
+      startTracking();
+      break;
+    case 'tracking-stop':
+      stopTracking();
+      break;
+    case 'local-blur':
+      if (!topFrame) break; // iframes manage their own blur
+      localBlurOn = msg.on;
+      if (msg.on) applyLocalBlur(document);
+      else removeLocalBlur();
+      break;
+    case 'mask-rects':
+      window.postMessage(
+        { source: BUS_SOURCE, payload: msg } satisfies BusEnvelope,
+        '*',
+      );
+      break;
+  }
+}
+
+function connect(): void {
+  try {
+    port = chrome.runtime.connect({ name: PORT_NAME });
+  } catch {
+    port = null;
+    window.setTimeout(connect, RECONNECT_MS);
+    return;
+  }
+  port.onMessage.addListener(handlePortMessage);
+  port.onDisconnect.addListener(() => {
+    port = null;
+    window.setTimeout(connect, RECONNECT_MS);
+  });
+  send({ kind: 'tracker-hello', captureHandle, topFrame });
+  lastSent = ''; // re-announce state after reconnect
+  while (pendingMainMessages.length > 0) send(pendingMainMessages.shift()!);
+  if (tracking && topFrame) poll();
+}
+
+// Relay MAIN world session messages to the background.
+window.addEventListener('message', (e: MessageEvent) => {
+  if (e.source !== window) return;
+  const env = e.data as BusEnvelope | undefined;
+  if (!env || env.source !== BUS_SOURCE) return;
+  const payload = env.payload as MainWorldMessage;
+  if (
+    payload.kind !== 'session-started' &&
+    payload.kind !== 'capture-handle-changed' &&
+    payload.kind !== 'session-ended'
+  ) {
+    return; // ignore our own isolated->MAIN messages echoing back
+  }
+  if (port) send(payload);
+  else pendingMainMessages.push(payload);
+});
+
+connect();
+
+export {}; // keep this file a module
