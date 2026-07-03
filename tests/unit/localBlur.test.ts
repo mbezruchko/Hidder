@@ -45,4 +45,14 @@ describe('local blur', () => {
     removeLocalBlur();
     expect(a.style.filter).toBe('grayscale(1)');
   });
+
+  it('reinstates blur when the page clears the inline filter', () => {
+    applyLocalBlur(document);
+    const a = document.getElementById('a') as HTMLElement;
+    a.style.removeProperty('filter'); // page fights back
+    applyLocalBlur(document);
+    expect(a.style.filter).toContain('blur');
+    removeLocalBlur();
+    expect(a.style.filter).toBe('grayscale(1)'); // prior value survived the re-apply
+  });
 });

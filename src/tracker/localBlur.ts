@@ -15,8 +15,11 @@ function pruneDetached(): void {
 export function applyLocalBlur(doc: Document): void {
   pruneDetached();
   for (const el of findSensitiveInputs(doc)) {
-    if (previous.has(el)) continue;
-    previous.set(el, el.style.filter);
+    if (!previous.has(el)) {
+      previous.set(el, el.style.filter);
+    } else if (el.style.filter.includes(BLUR)) {
+      continue;
+    }
     el.style.setProperty('filter', BLUR, 'important');
   }
 }
