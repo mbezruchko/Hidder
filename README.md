@@ -1,0 +1,44 @@
+# hidder
+
+Chrome extension that hides email, login and password fields in browser screen
+sharing. You see your page normally; viewers of your shared screen see opaque
+masks over the sensitive fields.
+
+## How it works
+
+- A MAIN-world content script intercepts `getDisplayMedia` on every page, so
+  any in-browser share (Google Meet, Zoom web, Discord web, …) flows through a
+  masking pipeline (`MediaStreamTrackProcessor → TransformStream →
+  MediaStreamTrackGenerator`).
+- A content script on every page tracks the rectangles of sensitive fields
+  (`type=password/email`, autocomplete attributes, name/id/placeholder
+  heuristics).
+- The background service worker maps those rectangles into the captured frame:
+  - **Tab share** — exact, via the Capture Handle API.
+  - **Window / full-screen share** — geometry heuristics
+    (window position + browser chrome offsets, aspect-ratio matching).
+- When mapping cannot be established confidently, the affected page gets a
+  local CSS blur instead (fail-safe: protection always, comfort when possible).
+
+## Limitations
+
+- Shares initiated by **desktop apps** (Zoom/Teams native clients) are not
+  detectable by a Chrome extension — nothing is masked there.
+- Cross-origin iframes with login forms fall back to local CSS blur.
+- Monitor shares where another application's window overlaps a sensitive field
+  region: the mask is still painted (cosmetic over-masking, never a leak).
+- During a window share of a *non-browser* window, visible browser tabs with
+  sensitive fields get local CSS blur even though they are not captured
+  (the extension cannot tell which window is being shared).
+
+## Development
+
+```bash
+npm install
+npm run build     # bundle to dist/
+npm run watch     # rebuild on change
+npm test          # unit tests (vitest)
+npm run e2e       # Playwright end-to-end tests (headed Chromium)
+```
+
+Load `dist/` via `chrome://extensions` → Developer mode → Load unpacked.
