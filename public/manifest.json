@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "hidder",
-  "version": "0.1.0",
-  "description": "Hides email, login and password fields in browser screen sharing.",
+  "name": "Hidder — screen-share privacy",
+  "version": "1.0.0",
+  "description": "Frosts passwords, logins, emails and other sensitive fields in your captured video while you share your screen.",
+  "homepage_url": "https://mbezruchko.github.io/hidder",
   "permissions": ["storage", "scripting"],
   "host_permissions": ["<all_urls>"],
   "incognito": "spanning",

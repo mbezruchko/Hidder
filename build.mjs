@@ -1,8 +1,11 @@
 import esbuild from 'esbuild';
-import { cpSync, mkdirSync } from 'node:fs';
+import { cpSync, mkdirSync, rmSync } from 'node:fs';
 
 const watch = process.argv.includes('--watch');
 
+// Start from a clean dist so files deleted from src/public (e.g. a removed
+// icon) don't linger in the packaged extension.
+rmSync('dist', { recursive: true, force: true });
 mkdirSync('dist', { recursive: true });
 cpSync('public/manifest.json', 'dist/manifest.json');
 cpSync('public/icons', 'dist/icons', { recursive: true });

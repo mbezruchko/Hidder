@@ -1,14 +1,15 @@
 {
   "name": "hidder",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
     "watch": "node build.mjs --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "package": "npm run build && rm -f hidder.zip && cd dist && zip -qrX ../hidder.zip . -x '.DS_Store' && cd .. && echo 'wrote hidder.zip (upload this to the Chrome Web Store)'"
   },
   "devDependencies": {
     "@playwright/test": "^1.53.0",
